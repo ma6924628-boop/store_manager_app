@@ -315,7 +315,7 @@ class _LogPageState extends State<LogPage> {
       FutureBuilder<Map<String,double>>(future:StoreDb.instance.dailySummary(summaryDay),builder:(context,s){
         if(!s.hasData)return const SizedBox.shrink();final x=s.data!;
         return Padding(padding:const EdgeInsets.fromLTRB(12,8,12,4),child:Card(child:Padding(padding:const EdgeInsets.all(12),child:Wrap(spacing:14,runSpacing:8,children:[
-          const Text('الأرباح تعتمد على تكلفة الشراء المسجلة؛ راجع تكلفة المخزون القديم قبل الاعتماد على صافي الربح.',style:TextStyle(fontSize:11,color:Colors.blueGrey)),
+          const Text('الملخص يحسب فواتير الإصدار الجديد فقط؛ راجع تكلفة الأصناف القديمة قبل الاعتماد على صافي الربح.',style:TextStyle(fontSize:11,color:Colors.blueGrey)),
           Text('قطاعي: ${money(x['retail']??0)}'),Text('جملة: ${money(x['wholesale']??0)}'),Text('المبيعات: ${money(x['sales']??0)}'),Text('التكلفة: ${money(x['cost']??0)}'),
           Text('الربح: ${money(x['gross_profit']??0)}'),Text('المصروفات: ${money(x['expenses']??0)}'),Text('الصافي: ${money(x['net_profit']??0)}'),Text('الفواتير: ${(x['invoice_count']??0).toInt()}'),
         ]))));
