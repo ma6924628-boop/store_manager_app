@@ -14,6 +14,29 @@ const navy = Color(0xFF17365D);
 const bg = Color(0xFFF4F7FB);
 const green = Color(0xFF23865A);
 const orange = Color(0xFFB96B24);
+int _arabicLetterOrder(int rune) {
+  const letters = 'ابتثجحخدذرزسشصضطظعغفقكلمنهوي';
+  const normalized = <int, String>{
+    0x0622: 'ا', 0x0623: 'ا', 0x0625: 'ا', 0x0671: 'ا',
+    0x0629: 'ه', 0x0649: 'ي', 0x0624: 'و', 0x0626: 'ي',
+  };
+  final char = String.fromCharCode(rune);
+  final value = normalized[rune] ?? char;
+  final index = letters.indexOf(value);
+  return index < 0 ? 1000 + rune : index;
+}
+
+int compareArabicNames(String first, String second) {
+  final a = first.trim().toLowerCase().runes.toList();
+  final b = second.trim().toLowerCase().runes.toList();
+  final length = a.length < b.length ? a.length : b.length;
+  for (var i = 0; i < length; i++) {
+    final left = _arabicLetterOrder(a[i]);
+    final right = _arabicLetterOrder(b[i]);
+    if (left != right) return left.compareTo(right);
+  }
+  return a.length.compareTo(b.length);
+}
 String money(num n) => '${n.toStringAsFixed(n % 1 == 0 ? 0 : 2)} ج.م';
 String dateTime(String s) { try { return DateFormat('dd/MM/yyyy - hh:mm a', 'ar').format(DateTime.parse(s)); } catch (_) { return s; } }
 
@@ -79,7 +102,7 @@ class _ProductsPageState extends State<ProductsPage> {
   final search=TextEditingController(); List<Map<String,Object?>> items=[]; bool loading=true;
   @override void initState(){super.initState();load();search.addListener(load);}
   @override void dispose(){search.dispose();super.dispose();}
-  Future<void> load() async { final data=await StoreDb.instance.products(search.text); if(mounted)setState(()=>items=data..sort((a,b)=>(a['name'] as String).toLowerCase().compareTo((b['name'] as String).toLowerCase()))); }
+  Future<void> load() async { final data=await StoreDb.instance.products(search.text); if(mounted)setState(()=>items=data..sort((a,b)=>compareArabicNames(a['name'] as String,b['name'] as String))); }
   @override Widget build(BuildContext context){ final isSales=widget.mode=='مبيعات'; final isPurch=widget.mode=='مشتريات'; return Column(children:[Padding(padding:const EdgeInsets.fromLTRB(16,8,16,12),child:TextField(controller:search,decoration:const InputDecoration(hintText:'ابحث عن اسم الصنف...',prefixIcon:Icon(Icons.search)))), if(isSales||isPurch) Padding(padding:const EdgeInsets.fromLTRB(16,0,16,8),child:Text(isSales?'اختار الصنف لبيع كمية منه':'اختار الصنف لشراء كمية وتحديث الأسعار',style:TextStyle(color:isSales?green:orange,fontWeight:FontWeight.w600))), Expanded(child:items.isEmpty?Center(child:Column(mainAxisSize:MainAxisSize.min,children:[Icon(Icons.inventory_2_outlined,size:54,color:Colors.blueGrey.shade200),const SizedBox(height:12),Text(search.text.isEmpty?'مفيش أصناف لسه. اضغط + لإضافة أول صنف.':'مفيش صنف بالاسم ده',style:const TextStyle(color:Colors.blueGrey))])):ListView.separated(padding:const EdgeInsets.fromLTRB(12,0,12,16),itemCount:items.length,separatorBuilder:(_,__)=>const SizedBox(height:8),itemBuilder:(context,i){final x=items[i]; final qty=x['qty'] as int; final r=(x['retail'] as num).toDouble(); final w=(x['wholesale'] as num).toDouble(); return Card(child:InkWell(borderRadius:BorderRadius.circular(18),onTap:()=>isSales?saleDialog(context,x,load):isPurch?purchaseDialog(context,x,load):showProductDialog(context,load,product:x),child:Padding(padding:const EdgeInsets.all(14),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Row(children:[Expanded(child:Text(x['name'] as String,style:const TextStyle(fontWeight:FontWeight.bold,fontSize:17))),Container(padding:const EdgeInsets.symmetric(horizontal:10,vertical:6),decoration:BoxDecoration(color:qty<=3?const Color(0xFFFFE9E6):const Color(0xFFE5F5EC),borderRadius:BorderRadius.circular(20)),child:Text('الكمية: $qty',style:TextStyle(color:qty<=3?Colors.red.shade700:green,fontWeight:FontWeight.w700)))]),const SizedBox(height:12),Row(children:[Expanded(child:priceTile('سعر القطاعي',money(r),const Color(0xFF3978C6))),const SizedBox(width:8),Expanded(child:priceTile('سعر الجملة',money(w),const Color(0xFF8265C7))),const SizedBox(width:8),Expanded(child:priceTile('إجمالي القطاعي',money(qty*r),green))]),if(isSales||isPurch) Padding(padding:const EdgeInsets.only(top:10),child:Row(mainAxisAlignment:MainAxisAlignment.end,children:[Text(isSales?'اضغط لتسجيل بيع':'اضغط لتسجيل شراء',style:TextStyle(color:isSales?green:orange,fontWeight:FontWeight.bold)),const SizedBox(width:5),Icon(Icons.chevron_left,color:isSales?green:orange)]))]))));}) )]); }
 }
 Widget priceTile(String label,String value,Color c)=>Container(padding:const EdgeInsets.all(9),decoration:BoxDecoration(color:c.withOpacity(.08),borderRadius:BorderRadius.circular(12)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(label,style:const TextStyle(fontSize:10,color:Colors.black54)),const SizedBox(height:4),FittedBox(fit:BoxFit.scaleDown,alignment:Alignment.centerRight,child:Text(value,style:TextStyle(color:c,fontWeight:FontWeight.bold,fontSize:12)))]));
