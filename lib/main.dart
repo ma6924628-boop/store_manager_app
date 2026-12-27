@@ -1,3 +1,5 @@
+import 'dart:io';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:sqflite/sqflite.dart';
@@ -45,7 +47,7 @@ class StoreDb {
   static final instance = StoreDb._();
   Database? db;
   Future<void> init() async {
-    final path = p.join(await getDatabasesPath(), 'store_manager_v1.db');
+    final path = await databaseFilePath;
     db = await openDatabase(path, version: 3, onCreate: (d, v) async {
       await d.execute('''CREATE TABLE products(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL COLLATE NOCASE UNIQUE, qty INTEGER NOT NULL DEFAULT 0, retail REAL NOT NULL DEFAULT 0, wholesale REAL NOT NULL DEFAULT 0, cost_price REAL NOT NULL DEFAULT 0)''');
       await d.execute('''CREATE TABLE logs(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, product TEXT NOT NULL, qty INTEGER NOT NULL DEFAULT 0, price REAL NOT NULL DEFAULT 0, old_retail REAL, new_retail REAL, old_wholesale REAL, new_wholesale REAL, total REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL, invoice_id INTEGER)''');
@@ -71,6 +73,7 @@ await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREM
       }
     });
   }
+  Future<String> get databaseFilePath async => p.join(await getDatabasesPath(), 'store_manager_v1.db');
   Database get d => db!;
   Future<List<Map<String,Object?>>> products([String query = '']) async => d.query('products', where: query.trim().isEmpty ? null : 'name LIKE ?', whereArgs: query.trim().isEmpty ? null : ['%${query.trim()}%'], orderBy: 'name COLLATE NOCASE ASC');
   Future<void> addProduct(String name, int qty, double retail, double wholesale, {double costPrice = 0}) async {
@@ -209,6 +212,78 @@ await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREM
       await t.update('logs', {'kind': 'إلغاء شراء'}, where: 'invoice_id=?', whereArgs: [invoiceId]);
     });
   }
+  Future<void> createBackup() async {
+    final path = await databaseFilePath;
+    await d.rawQuery('PRAGMA wal_checkpoint(FULL)');
+    await db!.close();
+    db = null;
+    try {
+      final bytes = await File(path).readAsBytes();
+      final stamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
+      final saved = await FilePicker.platform.saveFile(
+        dialogTitle: 'حفظ نسخة احتياطية من بيانات المحل',
+        fileName: 'AlgendyGroup_Backup_$stamp.db',
+        type: FileType.custom,
+        allowedExtensions: ['db'],
+        bytes: bytes,
+      );
+      if (saved == null) throw Exception('تم إلغاء حفظ النسخة الاحتياطية');
+    } finally {
+      await init();
+    }
+  }
+
+  Future<void> restoreBackup() async {
+    final picked = await FilePicker.platform.pickFiles(
+      dialogTitle: 'اختيار النسخة الاحتياطية',
+      type: FileType.custom,
+      allowedExtensions: ['db'],
+      withData: true,
+    );
+    if (picked == null || picked.files.isEmpty) throw Exception('لم يتم اختيار ملف');
+    final selected = picked.files.single;
+    final bytes = selected.bytes ?? (selected.path == null ? null : await File(selected.path!).readAsBytes());
+    if (bytes == null || bytes.isEmpty) throw Exception('تعذر قراءة ملف النسخة الاحتياطية');
+
+    final directory = await getDatabasesPath();
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final tempPath = p.join(directory, 'restore_check_$stamp.db');
+    final livePath = await databaseFilePath;
+    final safetyPath = p.join(directory, 'before_restore_$stamp.db');
+    final tempFile = File(tempPath);
+    await tempFile.writeAsBytes(bytes, flush: true);
+
+    Database? checkDb;
+    try {
+      checkDb = await openDatabase(tempPath, readOnly: true, singleInstance: false);
+      final integrity = await checkDb.rawQuery('PRAGMA integrity_check');
+      final result = integrity.isEmpty ? '' : integrity.first.values.first.toString().toLowerCase();
+      final tables = await checkDb.rawQuery("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('products','logs','settings')");
+      if (result != 'ok' || tables.length != 3) throw Exception('الملف غير صالح أو ليس نسخة احتياطية من التطبيق');
+    } finally {
+      await checkDb?.close();
+    }
+
+    await db!.rawQuery('PRAGMA wal_checkpoint(FULL)');
+    await db!.close();
+    db = null;
+    try {
+      await File(livePath).copy(safetyPath);
+      await tempFile.copy(livePath);
+      await init();
+    } catch (_) {
+      if (await File(safetyPath).exists()) {
+        await File(safetyPath).copy(livePath);
+        await init();
+      }
+      rethrow;
+    } finally {
+      if (await tempFile.exists()) await tempFile.delete();
+      final safety = File(safetyPath);
+      if (await safety.exists()) await safety.delete();
+    }
+  }
+
   Future<void> addCashMovement(String kind, String reason, double amount) async {
     if (amount <= 0 || reason.trim().isEmpty) throw Exception('اكتب السبب ومبلغًا صحيحًا');
     await d.insert('cash_movements', {'kind': kind, 'reason': reason.trim(), 'amount': amount, 'created_at': DateTime.now().toIso8601String()});
@@ -377,7 +452,70 @@ class _InvoiceHistoryPageState extends State<InvoiceHistoryPage> {
     }));
   }
 }
-class RecordsPage extends StatelessWidget {const RecordsPage({super.key});@override Widget build(BuildContext context)=>DefaultTabController(length:4,child:Column(children:[const TabBar(isScrollable:true,tabs:[Tab(text:'العمليات'),Tab(text:'الفواتير'),Tab(text:'الجرد الكامل'),Tab(text:'المصاريف')]),Expanded(child:TabBarView(children:[LogPage(),InvoiceHistoryPage(),InventoryPage(),CashPage()]))]));}
+class BackupPage extends StatefulWidget {
+  const BackupPage({super.key});
+  @override State<BackupPage> createState() => _BackupPageState();
+}
+class _BackupPageState extends State<BackupPage> {
+  bool busy = false;
+  Future<bool> ownerAccess() async {
+    final pin = await askPin(context);
+    if (pin == null) return false;
+    if (pin != await StoreDb.instance.pin()) {
+      if (mounted) snack(context, 'باسورد صاحب المحل غير صحيح');
+      return false;
+    }
+    return true;
+  }
+  Future<void> backup() async {
+    if (!await ownerAccess()) return;
+    setState(() => busy = true);
+    try {
+      await StoreDb.instance.createBackup();
+      if (mounted) snack(context, 'تم تجهيز النسخة الاحتياطية؛ اختار مكان حفظها');
+    } catch (e) {
+      if (mounted && !e.toString().contains('إلغاء')) snack(context, e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+  Future<void> restore() async {
+    if (!await ownerAccess()) return;
+    final confirm = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('استعادة نسخة احتياطية'),
+      content: const Text('الاستعادة هتستبدل بيانات المحل الحالية بالبيانات الموجودة في النسخة المختارة. يفضّل تعمل نسخة احتياطية من البيانات الحالية الأول.'),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('رجوع')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('متابعة'))],
+    ));
+    if (confirm != true) return;
+    setState(() => busy = true);
+    try {
+      await StoreDb.instance.restoreBackup();
+      if (!mounted) return;
+      snack(context, 'تمت استعادة البيانات بنجاح');
+      Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => const HomePage()), (route) => false);
+    } catch (e) {
+      if (mounted && !e.toString().contains('لم يتم اختيار')) snack(context, e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+  @override Widget build(BuildContext context) => ListView(padding: const EdgeInsets.all(16), children: [
+    const Icon(Icons.cloud_sync_outlined, size: 54, color: navy),
+    const SizedBox(height: 12),
+    const Text('حافظ على بيانات المحل', textAlign: TextAlign.center, style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: navy)),
+    const SizedBox(height: 8),
+    const Text('اعمل نسخة احتياطية واحفظها في مكان آمن، أو استعد بياناتك من ملف نسخة سابقة. النسخة تشمل الأصناف والفواتير والسجل والمصاريف والإعدادات.', textAlign: TextAlign.center),
+    const SizedBox(height: 18),
+    FilledButton.icon(onPressed: busy ? null : backup, icon: const Icon(Icons.backup_outlined), label: const Text('إنشاء نسخة احتياطية')),
+    const SizedBox(height: 10),
+    OutlinedButton.icon(onPressed: busy ? null : restore, icon: const Icon(Icons.settings_backup_restore), label: const Text('استعادة نسخة احتياطية')),
+    if (busy) const Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator())),
+    const SizedBox(height: 12),
+    const Text('مهم: الاستعادة تستبدل البيانات الموجودة حاليًا. احتفظ بنسخة من البيانات الحالية قبل الاستعادة، ولا تشارك ملف النسخة مع أشخاص غير موثوقين.', style: TextStyle(fontSize: 12, color: Colors.blueGrey)),
+  ]);
+}
+
+class RecordsPage extends StatelessWidget {const RecordsPage({super.key});@override Widget build(BuildContext context)=>DefaultTabController(length:5,child:Column(children:[const TabBar(isScrollable:true,tabs:[Tab(text:'العمليات'),Tab(text:'الفواتير'),Tab(text:'الجرد الكامل'),Tab(text:'المصاريف'),Tab(text:'النسخ الاحتياطي')]),Expanded(child:TabBarView(children:[LogPage(),InvoiceHistoryPage(),InventoryPage(),CashPage(),BackupPage()]))]));}
 class LogPage extends StatefulWidget {const LogPage({super.key});@override State<LogPage> createState()=>_LogPageState();}
 class _LogPageState extends State<LogPage> {
   String kind='الكل'; DateTime? day; List<Map<String,Object?>> rows=[];
