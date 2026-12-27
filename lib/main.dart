@@ -86,6 +86,69 @@ await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREM
       if (oldR != retail || oldW != wholesale) await t.insert('logs', {'kind':'تعديل سعر','product':product['name'],'qty':0,'price':retail,'old_retail':oldR,'new_retail':retail,'old_wholesale':oldW,'new_wholesale':wholesale,'total':0,'created_at':now});
     });
   }
+  Future<int> saveInvoice({required String kind, required List<Map<String, Object?>> items, String saleType = 'قطاعي', String customerName = '', String customerPhone = ''}) async {
+    if (items.isEmpty) throw Exception('أضف صنفًا واحدًا على الأقل');
+    final now = DateTime.now().toIso8601String();
+    return d.transaction((t) async {
+      var total = 0.0, costTotal = 0.0;
+      final prepared = <Map<String, Object?>>[];
+      for (final item in items) {
+        final id = item['product_id'] as int;
+        final found = await t.query('products', where: 'id=?', whereArgs: [id], limit: 1);
+        if (found.isEmpty) throw Exception('أحد الأصناف غير موجود');
+        final product = found.first;
+        final qty = item['qty'] as int;
+        if (qty < 1) throw Exception('الكمية غير صحيحة');
+        final unitPrice = (item['unit_price'] as num).toDouble();
+        final unitCost = kind == 'بيع' ? (product['cost_price'] as num).toDouble() : (item['unit_cost'] as num).toDouble();
+        if (kind == 'بيع' && qty > (product['qty'] as int)) throw Exception('الكمية المطلوبة من ${product['name']} أكبر من المتاح');
+        total += qty * unitPrice; costTotal += qty * unitCost;
+        prepared.add({'product': product, 'qty': qty, 'unit_price': unitPrice, 'unit_cost': unitCost, 'line_total': qty * unitPrice, 'new_retail': item['new_retail'], 'new_wholesale': item['new_wholesale']});
+      }
+      final invoiceId = await t.insert('invoices', {'kind': kind, 'sale_type': kind == 'بيع' ? saleType : null, 'customer_name': customerName.trim(), 'customer_phone': customerPhone.trim(), 'total': total, 'cost_total': kind == 'بيع' ? costTotal : total, 'created_at': now});
+      for (final row in prepared) {
+        final product = row['product'] as Map<String, Object?>; final qty = row['qty'] as int; final id = product['id'] as int;
+        final unitPrice = row['unit_price'] as double; final unitCost = row['unit_cost'] as double;
+        await t.insert('invoice_items', {'invoice_id': invoiceId, 'product_id': id, 'product_name': product['name'], 'qty': qty, 'unit_price': unitPrice, 'unit_cost': unitCost, 'line_total': row['line_total']});
+        if (kind == 'بيع') {
+          await t.update('products', {'qty': (product['qty'] as int) - qty}, where: 'id=?', whereArgs: [id]);
+        } else {
+          await t.update('products', {'qty': (product['qty'] as int) + qty, 'cost_price': unitCost, 'retail': (row['new_retail'] as num).toDouble(), 'wholesale': (row['new_wholesale'] as num).toDouble()}, where: 'id=?', whereArgs: [id]);
+        }
+        await t.insert('logs', {'kind': kind, 'product': product['name'], 'qty': qty, 'price': unitPrice, 'total': row['line_total'], 'created_at': now, 'invoice_id': invoiceId});
+      }
+      return invoiceId;
+    });
+  }
+
+  Future<void> addCashMovement(String kind, String reason, double amount) async {
+    if (amount <= 0 || reason.trim().isEmpty) throw Exception('اكتب السبب ومبلغًا صحيحًا');
+    await d.insert('cash_movements', {'kind': kind, 'reason': reason.trim(), 'amount': amount, 'created_at': DateTime.now().toIso8601String()});
+  }
+
+  Future<Map<String, double>> dailySummary(String day) async {
+    final sales = await d.query('invoices', where: "kind='بيع' AND substr(created_at,1,10)=?", whereArgs: [day]);
+    var retail = 0.0, wholesale = 0.0, revenue = 0.0, cost = 0.0;
+    for (final invoice in sales) { final amount = (invoice['total'] as num).toDouble(); revenue += amount; cost += (invoice['cost_total'] as num).toDouble(); if (invoice['sale_type'] == 'جملة') wholesale += amount; else retail += amount; }
+    final expenses = await d.rawQuery("SELECT COALESCE(SUM(amount),0) AS total FROM cash_movements WHERE kind='خارج' AND substr(created_at,1,10)=?", [day]);
+    final expenseTotal = (expenses.first['total'] as num).toDouble();
+    return {'retail': retail, 'wholesale': wholesale, 'sales': revenue, 'cost': cost, 'gross_profit': revenue - cost, 'expenses': expenseTotal, 'net_profit': revenue - cost - expenseTotal, 'invoice_count': sales.length.toDouble()};
+  }
+
+  Future<Map<String, Object?>> inventoryValuation() async {
+    final rows = await products(); var wholesale = 0.0, retail = 0.0;
+    for (final item in rows) { final qty = item['qty'] as int; wholesale += qty * (item['wholesale'] as num).toDouble(); retail += qty * (item['retail'] as num).toDouble(); }
+    return {'items': rows, 'wholesale': wholesale, 'retail': retail};
+  }
+
+  Future<List<Map<String, Object?>>> cashMovements({String? day}) async => d.query('cash_movements', where: day == null ? null : 'substr(created_at,1,10)=?', whereArgs: day == null ? null : [day], orderBy: 'id DESC');
+
+  Future<Map<String, double>> cashTotals({String? day}) async {
+    final where = day == null ? '' : ' WHERE substr(created_at,1,10)=?'; final args = day == null ? <Object?>[] : <Object?>[day];
+    final rows = await d.rawQuery('SELECT kind, COALESCE(SUM(amount),0) AS total FROM cash_movements$where GROUP BY kind', args);
+    var incoming = 0.0, outgoing = 0.0; for (final row in rows) { if (row['kind'] == 'داخل') incoming = (row['total'] as num).toDouble(); if (row['kind'] == 'خارج') outgoing = (row['total'] as num).toDouble(); }
+    return {'incoming': incoming, 'outgoing': outgoing, 'net': incoming - outgoing};
+  }
   Future<List<Map<String,Object?>>> logs({String? kind, String? day}) async {
     final where=<String>[]; final args=<Object?>[];
     if (kind != null && kind != 'الكل') { where.add('kind=?'); args.add(kind); }
