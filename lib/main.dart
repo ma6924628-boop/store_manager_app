@@ -169,7 +169,7 @@ class StoreApp extends StatelessWidget {
 class HomePage extends StatefulWidget { const HomePage({super.key}); @override State<HomePage> createState()=>_HomePageState(); }
 class _HomePageState extends State<HomePage> {
   int tab=0; final titles=['الأصناف','فاتورة بيع','فاتورة شراء','السجل'];
-  @override Widget build(BuildContext context) => Scaffold(appBar:AppBar(title:Text(titles[tab],style:const TextStyle(fontWeight:FontWeight.bold)), actions:[if(tab==0) IconButton(onPressed:()=>showProductDialog(context,refresh),icon:const Icon(Icons.add_circle_outline),tooltip:'إضافة صنف')]), body:IndexedStack(index:tab,children:[ProductsPage(key:ValueKey('p$tab'),mode:'أصناف'),const InvoicePage(initialKind:'بيع'),const InvoicePage(initialKind:'شراء'),const RecordsPage()]), bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:(v)async{if(v==2){final pin=await askPin(context);if(pin==null)return;if(pin!=await StoreDb.instance.pin()){if(context.mounted)snack(context,'باسورد صاحب المحل غير صحيح');return;}}if(mounted)setState(()=>tab=v);},destinations:const [NavigationDestination(icon:Icon(Icons.inventory_2_outlined),selectedIcon:Icon(Icons.inventory_2),label:'الأصناف'),NavigationDestination(icon:Icon(Icons.point_of_sale_outlined),selectedIcon:Icon(Icons.point_of_sale),label:'فاتورة بيع'),NavigationDestination(icon:Icon(Icons.shopping_bag_outlined),selectedIcon:Icon(Icons.shopping_bag),label:'فاتورة شراء'),NavigationDestination(icon:Icon(Icons.history),label:'السجل')]));
+  @override Widget build(BuildContext context) => Scaffold(appBar:AppBar(title:Text(titles[tab],style:const TextStyle(fontWeight:FontWeight.bold)), actions:[if(tab==0) IconButton(onPressed:()=>showProductDialog(context,refresh),icon:const Icon(Icons.add_circle_outline),tooltip:'إضافة صنف'),if(tab==2) IconButton(onPressed:()=>changePurchasePinDialog(context),icon:const Icon(Icons.password),tooltip:'تغيير كلمة مرور المشتريات')]), body:IndexedStack(index:tab,children:[ProductsPage(key:ValueKey('p$tab'),mode:'أصناف'),const InvoicePage(initialKind:'بيع'),const InvoicePage(initialKind:'شراء'),const RecordsPage()]), bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:(v)async{if(v==2){final pin=await askPin(context);if(pin==null)return;if(pin!=await StoreDb.instance.pin()){if(context.mounted)snack(context,'باسورد صاحب المحل غير صحيح');return;}}if(mounted)setState(()=>tab=v);},destinations:const [NavigationDestination(icon:Icon(Icons.inventory_2_outlined),selectedIcon:Icon(Icons.inventory_2),label:'الأصناف'),NavigationDestination(icon:Icon(Icons.point_of_sale_outlined),selectedIcon:Icon(Icons.point_of_sale),label:'فاتورة بيع'),NavigationDestination(icon:Icon(Icons.shopping_bag_outlined),selectedIcon:Icon(Icons.shopping_bag),label:'فاتورة شراء'),NavigationDestination(icon:Icon(Icons.history),label:'السجل')]));
   void refresh()=>setState((){});
 }
 
@@ -192,6 +192,15 @@ Future<void> purchaseDialog(BuildContext context,Map<String,Object?> product,Voi
 
 Future<String?> askPin(BuildContext context) async {final c=TextEditingController();return showDialog<String>(context:context,builder:(ctx)=>AlertDialog(title:const Text('إدخال باسورد المشتريات'),content:TextField(controller:c,obscureText:true,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'الباسورد')),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('إلغاء')),FilledButton(onPressed:()=>Navigator.pop(ctx,c.text),child:const Text('تأكيد'))]));}
 void snack(BuildContext context,String s)=>ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(s),behavior:SnackBarBehavior.floating));
+Future<void> changePurchasePinDialog(BuildContext context) async {
+  final current=await askPin(context); if(current==null)return;
+  if(current!=await StoreDb.instance.pin()){if(context.mounted)snack(context,'كلمة المرور الحالية غير صحيحة');return;}
+  final next=TextEditingController();
+  final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('تغيير كلمة مرور المشتريات'),content:TextField(controller:next,obscureText:true,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'كلمة المرور الجديدة (4 أرقام على الأقل)')),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('إلغاء')),FilledButton(onPressed:()=>Navigator.pop(ctx,next.text.trim().length>=4),child:const Text('حفظ'))]));
+  if(ok==true){await StoreDb.instance.changePin(next.text.trim());if(context.mounted)snack(context,'تم تغيير كلمة مرور المشتريات');}
+  next.dispose();
+}
+
 
 class InvoicePage extends StatefulWidget { final String initialKind; const InvoicePage({super.key,this.initialKind='بيع'}); @override State<InvoicePage> createState()=>_InvoicePageState(); }
 class _InvoicePageState extends State<InvoicePage> {
