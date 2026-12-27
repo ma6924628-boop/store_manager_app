@@ -2,7 +2,7 @@ name: Build Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, feature/algendy-group ]
 permissions:
   contents: read
 jobs:
@@ -22,7 +22,9 @@ jobs:
           channel: stable
           cache: true
       - name: Generate Android platform files
-        run: flutter create --platforms=android --project-name store_manager_app .
+        run: |
+          flutter create --platforms=android --project-name store_manager_app .
+          sed -i 's/android:label="store_manager_app"/android:label="Algendy Group"/' android/app/src/main/AndroidManifest.xml
       - name: Get packages
         run: flutter pub get
       - name: Build release APK
@@ -30,6 +32,6 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: store-manager-android-apk
+          name: algendy-group-android-apk
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
