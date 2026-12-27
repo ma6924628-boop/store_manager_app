@@ -6,10 +6,10 @@ Deploy this function as `api` with the Supabase CLI from the repository root:
 supabase functions deploy api --project-ref ivojohpkneiovbwqzjkv
 ```
 
-Configure these Edge Function secrets in the Supabase Dashboard before deployment:
-- `SUPABASE_URL`
-- `SUPABASE_SERVICE_ROLE_KEY` (server only; never put it in Flutter, GitHub, or the APK)
-- `OWNER_BOOTSTRAP_SECRET` (long random operator-only secret; never put it in Flutter or the APK)
+Supabase provides `SUPABASE_URL` and the legacy `SUPABASE_SERVICE_ROLE_KEY` environment variables to hosted Edge Functions automatically. The service-role key bypasses Row Level Security and must remain server-side; never put it in Flutter, GitHub, or the APK.
+
+Add this custom Edge Function secret in the Supabase Dashboard before deployment:
+- `OWNER_BOOTSTRAP_SECRET` (a long random operator-only secret; never put it in Flutter or the APK)
 
 Actions: `bootstrap_store` (header `x-owner-bootstrap-secret`), `pair_device`, `create_join_code`, `list_devices`, `revoke_device`, `push_event`, and `pull_events`.
 
