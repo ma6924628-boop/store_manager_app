@@ -1,5 +1,5 @@
 name: store_manager_app
-description: Arabic offline store inventory, sales, purchases and immutable activity log.
+description: Algendy Group - Arabic offline store inventory and sales management.
 publish_to: 'none'
 version: 1.0.0+1
 environment:
