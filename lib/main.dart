@@ -472,7 +472,7 @@ class _BackupPageState extends State<BackupPage> {
     setState(() => busy = true);
     try {
       await StoreDb.instance.createBackup();
-      if (mounted) snack(context, 'تم تجهيز النسخة الاحتياطية؛ اختار مكان حفظها');
+      if (mounted) snack(context, 'تم حفظ النسخة الاحتياطية بنجاح');
     } catch (e) {
       if (mounted && !e.toString().contains('إلغاء')) snack(context, e.toString().replaceFirst('Exception: ', ''));
     } finally {
@@ -533,17 +533,17 @@ class _LogPageState extends State<LogPage> {
         ]))));
       }),
       Padding(padding:const EdgeInsets.fromLTRB(14,8,14,12),child:Column(children:[
-        DropdownButtonFormField<String>(initialValue:kind,decoration:const InputDecoration(labelText:'نوع العمليات'),items:const ['الكل','بيع','شراء','تعديل سعر'].map((x)=>DropdownMenuItem(value:x,child:Text(x=='الكل'?'كل العمليات':x))).toList(),onChanged:(v){kind=v??'الكل';load();}),
+        DropdownButtonFormField<String>(initialValue:kind,decoration:const InputDecoration(labelText:'نوع العمليات'),items:const ['الكل','بيع','شراء','إلغاء شراء','تعديل سعر'].map((x)=>DropdownMenuItem(value:x,child:Text(x=='الكل'?'كل العمليات':x))).toList(),onChanged:(v){kind=v??'الكل';load();}),
         const SizedBox(height:8),
         Row(children:[Expanded(child:OutlinedButton.icon(onPressed:()async{final chosen=await showDatePicker(context:context,initialDate:day??DateTime.now(),firstDate:DateTime(2020),lastDate:DateTime(2100),locale:const Locale('ar'));if(chosen!=null){day=chosen;load();}},icon:const Icon(Icons.calendar_month),label:Text(day==null?'اختيار يوم':DateFormat('dd/MM/yyyy').format(day!)))),if(day!=null)IconButton(onPressed:(){day=null;load();},icon:const Icon(Icons.close),tooltip:'إلغاء التاريخ')]),
       ])),
       Expanded(child:rows.isEmpty?const Center(child:Text('لا توجد عمليات مسجلة للفترة المختارة',style:TextStyle(color:Colors.blueGrey))):ListView.separated(padding:const EdgeInsets.fromLTRB(12,0,12,16),itemCount:rows.length,separatorBuilder:(_,__)=>const SizedBox(height:8),itemBuilder:(context,i){
-        final x=rows[i];final k=x['kind'] as String;final isSale=k=='بيع';final isBuy=k=='شراء';final color=isSale?const Color(0xFFD9534F):isBuy?green:const Color(0xFF8265C7);
+        final x=rows[i];final k=x['kind'] as String;final isSale=k=='بيع';final isBuy=k=='شراء';final isCancel=k=='إلغاء شراء';final color=isSale||isCancel?const Color(0xFFD9534F):isBuy?green:const Color(0xFF8265C7);
         final q=x['qty'] as int;final product=x['product'] as String;String detail;
         if(k=='تعديل سعر'){detail='القطاعي: ${money((x['old_retail'] as num?)??0)} ← ${money((x['new_retail'] as num?)??0)}\nالجملة: ${money((x['old_wholesale'] as num?)??0)} ← ${money((x['new_wholesale'] as num?)??0)}';}
-        else{detail='${isSale?'تم بيع':'تم شراء'} $q من $product\nسعر الوحدة: ${money((x['price'] as num).toDouble())} • الإجمالي: ${money((x['total'] as num).toDouble())}';}
+        else{detail='${isSale?'تم بيع':isCancel?'تم إلغاء شراء':'تم شراء'} $q من $product\nسعر الوحدة: ${money((x['price'] as num).toDouble())} • الإجمالي: ${money((x['total'] as num).toDouble())}';}
         return Card(child:Padding(padding:const EdgeInsets.all(14),child:Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
-          Container(width:42,height:42,decoration:BoxDecoration(color:color.withOpacity(.1),borderRadius:BorderRadius.circular(13)),child:Icon(isSale?Icons.remove_shopping_cart:isBuy?Icons.add_shopping_cart:Icons.price_change,color:color)),
+          Container(width:42,height:42,decoration:BoxDecoration(color:color.withOpacity(.1),borderRadius:BorderRadius.circular(13)),child:Icon(isSale||isCancel?Icons.remove_shopping_cart:isBuy?Icons.add_shopping_cart:Icons.price_change,color:color)),
           const SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(k=='تعديل سعر'?'تعديل سعر $product':'$k — $product',style:const TextStyle(fontWeight:FontWeight.bold)),const SizedBox(height:5),Text(detail,style:const TextStyle(height:1.5)),const SizedBox(height:6),Text(dateTime(x['created_at'] as String),style:const TextStyle(fontSize:11,color:Colors.blueGrey))])),
         ])));
       })),
