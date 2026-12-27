@@ -1,0 +1,56 @@
+// Supabase Edge Function: single authenticated API router for Algendy Group.
+// Configure SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, and OWNER_BOOTSTRAP_SECRET as function secrets.
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
+const supabase = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
+const sha = async (s: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))).map(x => x.toString(16).padStart(2,'0')).join('');
+const randomToken = (n=32) => { const b=crypto.getRandomValues(new Uint8Array(n)); return btoa(String.fromCharCode(...b)).replaceAll('+','-').replaceAll('/','_').replaceAll('=',''); };
+const randomCode = () => { const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; const b=crypto.getRandomValues(new Uint8Array(8)); return Array.from(b,x=>alphabet[x%alphabet.length]).join(''); };
+const getDevice = async (req: Request) => { const token=req.headers.get('authorization')?.replace(/^Bearer\s+/i,'') ?? ''; if(!token) return null; const hash=await sha(token); const {data,error}=await supabase.from('store_devices').select('id,store_id,role,revoked_at').eq('credential_hash',hash).is('revoked_at',null).maybeSingle(); return error?null:data; };
+Deno.serve(async req => {
+  if(req.method==='OPTIONS') return new Response('ok',{headers:cors});
+  if(req.method!=='POST') return json({error:'method_not_allowed'},405);
+  try {
+    const body=await req.json(); const action=String(body.action??'');
+    if(action==='bootstrap_store') {
+      const supplied=req.headers.get('x-owner-bootstrap-secret')??''; const expected=Deno.env.get('OWNER_BOOTSTRAP_SECRET')??'';
+      if(!expected || supplied!==expected) return json({error:'not_authorized'},401);
+      const {data:store,error:se}=await supabase.from('stores').insert({name:String(body.store_name||'Algendy Group')}).select('id').single(); if(se) throw se;
+      const token=randomToken(); const {data:device,error:de}=await supabase.from('store_devices').insert({store_id:store.id,device_name:String(body.device_name||'جهاز صاحب المحل'),role:'owner',credential_hash:await sha(token)}).select('id').single(); if(de) throw de;
+      return json({store_id:store.id,device_id:device.id,device_token:token});
+    }
+    if(action==='pair_device') {
+      const storeId=String(body.store_id??''); const code=String(body.join_code??'').replace(/\s/g,'').toUpperCase(); if(!storeId || code.length<6) return json({error:'invalid_request'},400);
+      const token=randomToken(); const {data,error}=await supabase.rpc('consume_store_join_code',{p_store_id:storeId,p_code_hash:await sha(code),p_device_name:String(body.device_name||'جهاز عامل'),p_credential_hash:await sha(token)});
+      if(error || !data?.length) return json({error:'invalid_or_expired_join_code'},403);
+      return json({store_id:storeId,device_id:data[0].device_id,device_token:token});
+    }
+    const device=await getDevice(req); if(!device) return json({error:'device_unauthorized'},401);
+    if(action==='create_join_code') {
+      if(device.role!=='owner') return json({error:'owner_only'},403);
+      const code=randomCode(); const maxUses=Math.max(1,Math.min(100,Number(body.max_uses)||1));
+      const expiresAt=new Date(Date.now()+Math.max(5,Math.min(10080,Number(body.expires_minutes)||1440))*60000).toISOString();
+      await supabase.from('store_join_codes').update({revoked_at:new Date().toISOString()}).eq('store_id',device.store_id).is('revoked_at',null);
+      const {error}=await supabase.from('store_join_codes').insert({store_id:device.store_id,code_hash:await sha(code),max_uses:maxUses,expires_at:expiresAt}); if(error) throw error;
+      return json({join_code:code,expires_at:expiresAt,max_uses:maxUses});
+    }
+    if(action==='list_devices') {
+      if(device.role!=='owner') return json({error:'owner_only'},403);
+      const {data,error}=await supabase.from('store_devices').select('id,device_name,role,created_at,last_seen_at,revoked_at').eq('store_id',device.store_id).order('created_at',{ascending:false}); if(error) throw error; return json({devices:data});
+    }
+    if(action==='revoke_device') {
+      if(device.role!=='owner') return json({error:'owner_only'},403);
+      const target=String(body.device_id??''); if(target===device.id) return json({error:'cannot_revoke_current_owner_device'},400);
+      const {error}=await supabase.from('store_devices').update({revoked_at:new Date().toISOString()}).eq('store_id',device.store_id).eq('id',target).neq('role','owner'); if(error) throw error; return json({ok:true});
+    }
+    if(action==='push_event') {
+      const {data,error}=await supabase.rpc('append_sync_event',{p_store_id:device.store_id,p_device_id:device.id,p_client_event_id:body.client_event_id,p_entity_type:String(body.entity_type),p_entity_id:String(body.entity_id),p_operation:String(body.operation),p_payload:body.payload??{}}); if(error) throw error; return json(data?.[0]??{});
+    }
+    if(action==='pull_events') {
+      const after=Math.max(0,Number(body.after_seq)||0); const limit=Math.max(1,Math.min(500,Number(body.limit)||200));
+      const {data,error}=await supabase.from('sync_events').select('id,client_event_id,device_id,entity_type,entity_id,operation,payload,created_at,server_seq').eq('store_id',device.store_id).gt('server_seq',after).order('server_seq',{ascending:true}).limit(limit); if(error) throw error; return json({events:data??[],next_seq:data?.length?data[data.length-1].server_seq:after});
+    }
+    return json({error:'unknown_action'},400);
+  } catch(e) { console.error(e); return json({error:'server_error'},500); }
+});
