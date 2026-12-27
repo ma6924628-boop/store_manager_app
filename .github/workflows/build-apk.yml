@@ -27,6 +27,7 @@ jobs:
         run: |
           flutter create --platforms=android --project-name store_manager_app .
           sed -i 's/android:label="store_manager_app"/android:label="Algendy Group"/' android/app/src/main/AndroidManifest.xml
+          sed -i 's/android:theme="@style\/LaunchTheme"/android:theme="@style\/NormalTheme"/' android/app/src/main/AndroidManifest.xml
       - name: Get packages
         run: flutter pub get
       - name: Analyze Dart and Flutter code
