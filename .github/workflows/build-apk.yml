@@ -1,6 +1,8 @@
 name: Build Android APK
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [ main ]
   push:
     branches: [ main, master, feature/algendy-group ]
 permissions:
@@ -27,6 +29,8 @@ jobs:
           sed -i 's/android:label="store_manager_app"/android:label="Algendy Group"/' android/app/src/main/AndroidManifest.xml
       - name: Get packages
         run: flutter pub get
+      - name: Analyze Dart and Flutter code
+        run: flutter analyze
       - name: Build release APK
         run: flutter build apk --release
       - name: Upload APK artifact
