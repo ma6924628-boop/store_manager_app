@@ -1,14 +1,28 @@
 # Supabase Edge API
 
-Deploy this function as `api` with Supabase CLI. Required secrets:
+Deploy this function as `api` with the Supabase CLI from the repository root:
+
+```bash
+supabase functions deploy api --project-ref ivojohpkneiovbwqzjkv
+```
+
+Configure these Edge Function secrets in the Supabase Dashboard before deployment:
 - `SUPABASE_URL`
-- `SUPABASE_SERVICE_ROLE_KEY` (server only)
-- `OWNER_BOOTSTRAP_SECRET` (one-time protected store bootstrap; do not put in the mobile app)
+- `SUPABASE_SERVICE_ROLE_KEY` (server only; never put it in Flutter, GitHub, or the APK)
+- `OWNER_BOOTSTRAP_SECRET` (long random operator-only secret; never put it in Flutter or the APK)
 
-Actions: `bootstrap_store` (header `x-owner-bootstrap-secret`), `pair_device`, `create_join_code`, `list_devices`, `revoke_device`, `push_event`, `pull_events`.
+Actions: `bootstrap_store` (header `x-owner-bootstrap-secret`), `pair_device`, `create_join_code`, `list_devices`, `revoke_device`, `push_event`, and `pull_events`.
 
-Worker join codes are hashed in the database, expire, have a use limit, and are rotated by revoking previous active codes. The QR should contain only the store UUID. Device credentials are returned once and must be stored using secure device storage.
+Device pairing uses a manually entered join code only. There is no QR workflow. Join codes are hashed in the database, expire, have a use limit, and are rotated by revoking previous active codes. Device credentials are returned once and must be stored using secure device storage.
 
-Important: bootstrap_store is an operator-only provisioning action. It must be invoked by the shop owner only through a trusted setup process; never embed the bootstrap secret in the APK. Configure Edge Function rate limits/WAF before production. Add audit logging and stricter owner-device recovery before public release.
+## Security and readiness
 
-Cloud push/pull is an API foundation only. The Flutter app still needs an atomic SQLite outbox, secure token storage, sync cursor, conflict resolution, QR scanner/generator, and LAN transport before multi-device sync is functional.
+- `bootstrap_store` is an operator-only provisioning action. It must be invoked only through a trusted setup process. Never embed its secret in the mobile app.
+- Do not expose the service-role key or bootstrap secret to clients.
+- Configure rate limiting and abuse protection before production.
+- Review owner-device recovery, audit logging, authorization, and data-access policies before production.
+- The current API is a backend foundation, not a completed production sync system.
+
+## Remaining client and sync work
+
+The Flutter app still needs an atomic SQLite outbox, secure device-token storage, a sync cursor, retry handling, conflict resolution (especially for stock/inventory), and integration tests before cloud sync is functional. Local-network (LAN) transport is a separate later phase. Keep SQLite local on each device; do not copy database files between devices.
