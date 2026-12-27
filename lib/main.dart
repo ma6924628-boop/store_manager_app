@@ -199,7 +199,7 @@ await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREM
         await t.insert('invoice_items', {'invoice_id': invoiceId, 'product_id': id, 'product_name': product['name'], 'qty': qty, 'unit_price': unitCost, 'unit_cost': unitCost, 'line_total': qty * unitCost, 'old_retail': row['old_retail'], 'old_wholesale': row['old_wholesale'], 'new_retail': row['retail'], 'new_wholesale': row['wholesale']});
         await t.insert('logs', {'kind': 'شراء', 'product': product['name'], 'qty': qty, 'price': unitCost, 'total': qty * unitCost, 'created_at': now, 'invoice_id': invoiceId});
       }
-      await t.update('invoices', {'total': total, 'cost_total': total, 'created_at': now}, where: 'id=?', whereArgs: [invoiceId]);
+      await t.update('invoices', {'total': total, 'cost_total': total}, where: 'id=?', whereArgs: [invoiceId]);
     });
   }
 
@@ -290,7 +290,7 @@ await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREM
   }
 
   Future<Map<String, double>> dailySummary(String day) async {
-    final sales = await d.query('invoices', where: "kind='بيع' AND substr(created_at,1,10)=?", whereArgs: [day]);
+    final sales = await d.query('invoices', where: "kind='بيع' AND status='active' AND substr(created_at,1,10)=?", whereArgs: [day]);
     var retail = 0.0, wholesale = 0.0, revenue = 0.0, cost = 0.0;
     for (final invoice in sales) { final amount = (invoice['total'] as num).toDouble(); revenue += amount; cost += (invoice['cost_total'] as num).toDouble(); if (invoice['sale_type'] == 'جملة') wholesale += amount; else retail += amount; }
     final expenses = await d.rawQuery("SELECT COALESCE(SUM(amount),0) AS total FROM cash_movements WHERE kind='خارج' AND substr(created_at,1,10)=?", [day]);
