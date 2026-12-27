@@ -121,6 +121,34 @@ await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREM
     });
   }
 
+  Future<void> updateSaleInvoice({required int invoiceId, required List<Map<String, Object?>> items, required String saleType, required String customerName, required String customerPhone}) async {
+    if(items.isEmpty) throw Exception('الفاتورة لازم تحتوي على صنف واحد على الأقل');
+    await d.transaction((t) async {
+      final headers=await t.query('invoices',where:'id=?',whereArgs:[invoiceId],limit:1);
+      if(headers.isEmpty||headers.first['kind']!='بيع') throw Exception('الفاتورة غير موجودة أو لا يمكن تعديلها');
+      final oldItems=await t.query('invoice_items',where:'invoice_id=?',whereArgs:[invoiceId]);
+      for(final old in oldItems){await t.rawUpdate('UPDATE products SET qty=qty+? WHERE id=?',[old['qty'],old['product_id']]);}
+      var total=0.0,costTotal=0.0;
+      final prepared=<Map<String,Object?>>[];
+      for(final item in items){
+        final id=item['product_id'] as int;final found=await t.query('products',where:'id=?',whereArgs:[id],limit:1);
+        if(found.isEmpty) throw Exception('أحد الأصناف لم يعد موجودًا');
+        final product=found.first;final qty=item['qty'] as int;final unit=(item['unit_price'] as num).toDouble();
+        if(qty<1||qty>(product['qty'] as int)) throw Exception('الكمية المطلوبة من ${product['name']} أكبر من المتاح');
+        final unitCost=(product['cost_price'] as num).toDouble();total+=qty*unit;costTotal+=qty*unitCost;
+        prepared.add({'product':product,'qty':qty,'unit_price':unit,'unit_cost':unitCost,'line_total':qty*unit});
+      }
+      await t.delete('invoice_items',where:'invoice_id=?',whereArgs:[invoiceId]);
+      await t.delete('logs',where:'invoice_id=?',whereArgs:[invoiceId]);
+      final now=DateTime.now().toIso8601String();
+      for(final row in prepared){final p=row['product'] as Map<String,Object?>;final qty=row['qty'] as int;final id=p['id'] as int;
+        await t.insert('invoice_items',{'invoice_id':invoiceId,'product_id':id,'product_name':p['name'],'qty':qty,'unit_price':row['unit_price'],'unit_cost':row['unit_cost'],'line_total':row['line_total']});
+        await t.update('products',{'qty':(p['qty'] as int)-qty},where:'id=?',whereArgs:[id]);
+        await t.insert('logs',{'kind':'بيع','product':p['name'],'qty':qty,'price':row['unit_price'],'total':row['line_total'],'created_at':now,'invoice_id':invoiceId});
+      }
+      await t.update('invoices',{'sale_type':saleType,'customer_name':customerName.trim(),'customer_phone':customerPhone.trim(),'total':total,'cost_total':costTotal},where:'id=?',whereArgs:[invoiceId]);
+    });
+  }
   Future<void> addCashMovement(String kind, String reason, double amount) async {
     if (amount <= 0 || reason.trim().isEmpty) throw Exception('اكتب السبب ومبلغًا صحيحًا');
     await d.insert('cash_movements', {'kind': kind, 'reason': reason.trim(), 'amount': amount, 'created_at': DateTime.now().toIso8601String()});
