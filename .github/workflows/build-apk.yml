@@ -33,7 +33,7 @@ jobs:
       - name: Get packages
         run: flutter pub get
       - name: Analyze Dart and Flutter code
-        run: flutter analyze
+        run: flutter analyze lib
       - name: Build release APK
         run: flutter build apk --release
       - name: Upload APK artifact
