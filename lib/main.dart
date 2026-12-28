@@ -494,7 +494,7 @@ class _InvoicePageState extends State<InvoicePage> {
       final q=_normalizeProductSearch(searchController.text);
       final matches=all.where((x)=>_normalizeProductSearch(x['name'] as String).contains(q)).toList();
       if(editId==null&&matches.isNotEmpty){editId=matches.first['id'] as int;retailController.text=matches.first['retail'].toString();wholesaleController.text=matches.first['wholesale'].toString();}
-      final current=all.where((x)=>x['id']==editId).firstOrNull;
+      final selectedMatches=all.where((x)=>x['id']==editId).toList(); final current=selectedMatches.isEmpty?null:selectedMatches.first;
       return AlertDialog(title:const Text('تعديل أسعار صنف'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
         TextField(controller:searchController,decoration:const InputDecoration(labelText:'ابحث عن الصنف',prefixIcon:Icon(Icons.search)),onChanged:(_){setDialogState((){});}),
         const SizedBox(height:8),
