@@ -46,9 +46,83 @@ class StoreDb {
   StoreDb._();
   static final instance = StoreDb._();
   Database? db;
+
+  Future<void> _createSyncOutbox(DatabaseExecutor executor) async {
+    await executor.execute('''
+      CREATE TABLE IF NOT EXISTS sync_outbox(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_id TEXT NOT NULL UNIQUE,
+        entity_type TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        operation TEXT NOT NULL CHECK(operation IN ('upsert','delete')),
+        payload TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        sent_at TEXT,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT
+      )
+    ''');
+    const specs = <String, List<String>>{
+      'products': ['id','name','qty','retail','wholesale','cost_price'],
+      'logs': ['id','kind','product','qty','price','old_retail','new_retail','old_wholesale','new_wholesale','total','created_at','invoice_id'],
+      'invoices': ['id','kind','sale_type','customer_name','customer_phone','total','cost_total','created_at','status'],
+      'invoice_items': ['id','invoice_id','product_id','product_name','qty','unit_price','unit_cost','line_total','old_retail','old_wholesale','new_retail','new_wholesale'],
+      'cash_movements': ['id','kind','reason','amount','created_at'],
+    };
+    String eventId() => "lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))),2) || '-' || substr('89ab', abs(random()) % 4 + 1, 1) || substr(lower(hex(randomblob(2))),2) || '-' || lower(hex(randomblob(6)))";
+    for (final entry in specs.entries) {
+      final table = entry.key, columns = entry.value;
+      final newJson = columns.map((c) => "'$c', NEW.$c").join(', ');
+      final oldJson = columns.map((c) => "'$c', OLD.$c").join(', ');
+      final idColumn = columns.first;
+      await executor.execute('''
+        CREATE TRIGGER IF NOT EXISTS sync_${table}_insert AFTER INSERT ON $table BEGIN
+          INSERT INTO sync_outbox(event_id,entity_type,entity_id,operation,payload,created_at)
+          VALUES (${eventId()},'$table',CAST(NEW.$idColumn AS TEXT),'upsert',json_object($newJson),strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+        END
+      ''');
+      await executor.execute('''
+        CREATE TRIGGER IF NOT EXISTS sync_${table}_update AFTER UPDATE ON $table BEGIN
+          INSERT INTO sync_outbox(event_id,entity_type,entity_id,operation,payload,created_at)
+          VALUES (${eventId()},'$table',CAST(NEW.$idColumn AS TEXT),'upsert',json_object($newJson),strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+        END
+      ''');
+      await executor.execute('''
+        CREATE TRIGGER IF NOT EXISTS sync_${table}_delete AFTER DELETE ON $table BEGIN
+          INSERT INTO sync_outbox(event_id,entity_type,entity_id,operation,payload,created_at)
+          VALUES (${eventId()},'$table',CAST(OLD.$idColumn AS TEXT),'delete',json_object($oldJson),strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+        END
+      ''');
+    }
+  }
+
+  Future<List<Map<String, Object?>>> pendingSyncEvents({int limit = 100}) async {
+    final safeLimit = limit.clamp(1, 500);
+    return d.query('sync_outbox', where: 'sent_at IS NULL', orderBy: 'id ASC', limit: safeLimit);
+  }
+
+  Future<void> markSyncEventsSent(List<String> eventIds) async {
+    if (eventIds.isEmpty) return;
+    await d.transaction((txn) async {
+      final now = DateTime.now().toUtc().toIso8601String();
+      for (final eventId in eventIds) {
+        await txn.update('sync_outbox', {'sent_at': now, 'last_error': null},
+            where: 'event_id = ? AND sent_at IS NULL', whereArgs: [eventId]);
+      }
+    });
+  }
+
+  Future<void> recordSyncEventFailure(String eventId, String message) async {
+    final safeMessage = message.substring(0, message.length > 500 ? 500 : message.length);
+    await d.rawUpdate(
+      'UPDATE sync_outbox SET attempts = attempts + 1, last_error = ? WHERE event_id = ? AND sent_at IS NULL',
+      [safeMessage, eventId],
+    );
+  }
+
   Future<void> init() async {
     final path = await databaseFilePath;
-    db = await openDatabase(path, version: 3, onCreate: (d, v) async {
+    db = await openDatabase(path, version: 4, onCreate: (d, v) async {
       await d.execute('''CREATE TABLE products(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL COLLATE NOCASE UNIQUE, qty INTEGER NOT NULL DEFAULT 0, retail REAL NOT NULL DEFAULT 0, wholesale REAL NOT NULL DEFAULT 0, cost_price REAL NOT NULL DEFAULT 0)''');
       await d.execute('''CREATE TABLE logs(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, product TEXT NOT NULL, qty INTEGER NOT NULL DEFAULT 0, price REAL NOT NULL DEFAULT 0, old_retail REAL, new_retail REAL, old_wholesale REAL, new_wholesale REAL, total REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL, invoice_id INTEGER)''');
       await d.execute('''CREATE TABLE settings(k TEXT PRIMARY KEY, v TEXT NOT NULL)''');
@@ -56,6 +130,7 @@ class StoreDb {
 await d.execute('''CREATE TABLE invoices(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, sale_type TEXT, customer_name TEXT NOT NULL DEFAULT '', customer_phone TEXT NOT NULL DEFAULT '', total REAL NOT NULL DEFAULT 0, cost_total REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active')''');
 await d.execute('''CREATE TABLE invoice_items(id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_id INTEGER NOT NULL, product_id INTEGER NOT NULL, product_name TEXT NOT NULL, qty INTEGER NOT NULL, unit_price REAL NOT NULL, unit_cost REAL NOT NULL DEFAULT 0, line_total REAL NOT NULL, old_retail REAL, old_wholesale REAL, new_retail REAL, new_wholesale REAL, FOREIGN KEY(invoice_id) REFERENCES invoices(id))''');
 await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, reason TEXT NOT NULL, amount REAL NOT NULL, created_at TEXT NOT NULL)''');
+      await _createSyncOutbox(d);
     }, onUpgrade: (d, oldVersion, newVersion) async {
       if (oldVersion < 2) {
         await d.execute('ALTER TABLE products ADD COLUMN cost_price REAL NOT NULL DEFAULT 0');
@@ -70,6 +145,9 @@ await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREM
         await d.execute('ALTER TABLE invoice_items ADD COLUMN old_wholesale REAL');
         await d.execute('ALTER TABLE invoice_items ADD COLUMN new_retail REAL');
         await d.execute('ALTER TABLE invoice_items ADD COLUMN new_wholesale REAL');
+      }
+      if (oldVersion < 4) {
+        await _createSyncOutbox(d);
       }
     });
   }
