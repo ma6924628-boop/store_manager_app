@@ -33,6 +33,31 @@ jobs:
           sed -i 's/android:theme="@style\/LaunchTheme"/android:theme="@style\/NormalTheme"/' android/app/src/main/AndroidManifest.xml
       - name: Get packages
         run: flutter pub get
+      - name: Align file_picker Android compile SDK
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          files = list(Path.home().glob(".pub-cache/hosted/pub.dev/file_picker-*/android/build.gradle"))
+          if not files:
+              raise SystemExit("Could not find file_picker Android build.gradle in the Pub cache")
+          for path in files:
+              source = path.read_text()
+              updated = re.sub(
+                  r"(compileSdkVersion\\s+)(?:flutter\\.compileSdkVersion|[0-9]+)",
+                  r"\\g<1>36",
+                  source,
+              )
+              updated = re.sub(
+                  r"(compileSdk\\s*=\\s*)(?:flutter\\.compileSdkVersion|[0-9]+)",
+                  r"\\g<1>36",
+                  updated,
+              )
+              if updated == source:
+                  raise SystemExit(f"Could not identify compileSdk setting in {path}")
+              path.write_text(updated)
+              print(f"Set file_picker compileSdk to 36: {path}")
+          PY
       - name: Analyze Dart and Flutter code
         run: flutter analyze lib --no-fatal-infos
       - name: Build release APK
