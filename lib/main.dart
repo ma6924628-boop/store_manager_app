@@ -122,11 +122,11 @@ class StoreDb {
 
   Future<void> init() async {
     final path = await databaseFilePath;
-    db = await openDatabase(path, version: 4, onCreate: (d, v) async {
+    db = await openDatabase(path, version: 5, onCreate: (d, v) async {
       await d.execute('''CREATE TABLE products(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL COLLATE NOCASE UNIQUE, qty INTEGER NOT NULL DEFAULT 0, retail REAL NOT NULL DEFAULT 0, wholesale REAL NOT NULL DEFAULT 0, cost_price REAL NOT NULL DEFAULT 0)''');
       await d.execute('''CREATE TABLE logs(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, product TEXT NOT NULL, qty INTEGER NOT NULL DEFAULT 0, price REAL NOT NULL DEFAULT 0, old_retail REAL, new_retail REAL, old_wholesale REAL, new_wholesale REAL, total REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL, invoice_id INTEGER)''');
       await d.execute('''CREATE TABLE settings(k TEXT PRIMARY KEY, v TEXT NOT NULL)''');
-      await d.insert('settings', {'k':'purchase_pin','v':'1234'});
+      await d.insert('settings', {'k':'purchase_pin','v':''});
 await d.execute('''CREATE TABLE invoices(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, sale_type TEXT, customer_name TEXT NOT NULL DEFAULT '', customer_phone TEXT NOT NULL DEFAULT '', total REAL NOT NULL DEFAULT 0, cost_total REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active')''');
 await d.execute('''CREATE TABLE invoice_items(id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_id INTEGER NOT NULL, product_id INTEGER NOT NULL, product_name TEXT NOT NULL, qty INTEGER NOT NULL, unit_price REAL NOT NULL, unit_cost REAL NOT NULL DEFAULT 0, line_total REAL NOT NULL, old_retail REAL, old_wholesale REAL, new_retail REAL, new_wholesale REAL, FOREIGN KEY(invoice_id) REFERENCES invoices(id))''');
 await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, reason TEXT NOT NULL, amount REAL NOT NULL, created_at TEXT NOT NULL)''');
@@ -148,6 +148,10 @@ await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREM
       }
       if (oldVersion < 4) {
         await _createSyncOutbox(d);
+      }
+      if (oldVersion < 5) {
+        await d.execute("UPDATE settings SET v='' WHERE k='purchase_pin' AND v='1234'");
+        await d.insert('settings', {'k':'purchase_pin','v':''}, conflictAlgorithm: ConflictAlgorithm.ignore);
       }
     });
   }
@@ -194,6 +198,9 @@ await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREM
         prepared.add({'product': product, 'qty': qty, 'unit_price': unitPrice, 'unit_cost': unitCost, 'line_total': qty * unitPrice, 'new_retail': item['new_retail'], 'new_wholesale': item['new_wholesale'], 'old_retail': product['retail'], 'old_wholesale': product['wholesale']});
       }
       final invoiceId = await t.insert('invoices', {'kind': kind, 'sale_type': kind == 'بيع' ? saleType : null, 'customer_name': customerName.trim(), 'customer_phone': customerPhone.trim(), 'total': total, 'cost_total': kind == 'بيع' ? costTotal : total, 'created_at': now, 'status': 'active'});
+      if (kind == 'بيع') {
+        await t.insert('cash_movements', {'kind':'داخل','reason':'مبيعات فاتورة رقم $invoiceId','amount':total,'created_at':now});
+      }
       for (final row in prepared) {
         final product = row['product'] as Map<String, Object?>; final qty = row['qty'] as int; final id = product['id'] as int;
         final unitPrice = row['unit_price'] as double; final unitCost = row['unit_cost'] as double;
@@ -398,8 +405,9 @@ await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREM
     if (day != null) { where.add("substr(created_at,1,10)=?"); args.add(day); }
     return d.query('logs', where: where.isEmpty ? null : where.join(' AND '), whereArgs: args.isEmpty ? null : args, orderBy:'id DESC');
   }
-  Future<String> pin() async { final r=await d.query('settings',where:'k=?',whereArgs:['purchase_pin']); return r.first['v'] as String; }
-  Future<void> changePin(String value) async => d.update('settings', {'v':value}, where:'k=?',whereArgs:['purchase_pin']);
+  Future<String> pin() async { final r=await d.query('settings',where:'k=?',whereArgs:['purchase_pin'],limit:1); return r.isEmpty ? '' : r.first['v'] as String; }
+  Future<bool> hasPin() async => (await pin()).isNotEmpty;
+  Future<void> changePin(String value) async => d.insert('settings', {'k':'purchase_pin','v':value}, conflictAlgorithm: ConflictAlgorithm.replace);
 }
 
 class StoreApp extends StatelessWidget {
@@ -410,16 +418,16 @@ class StoreApp extends StatelessWidget {
 class HomePage extends StatefulWidget { const HomePage({super.key}); @override State<HomePage> createState()=>_HomePageState(); }
 class _HomePageState extends State<HomePage> {
   int tab=0, productRevision=0, invoiceRevision=0; final titles=['الأصناف','فاتورة بيع','فاتورة شراء','السجل'];
-  @override Widget build(BuildContext context) => Scaffold(appBar:AppBar(title:Text(titles[tab],style:const TextStyle(fontWeight:FontWeight.bold)), actions:[if(tab==0) IconButton(onPressed:()=>showProductDialog(context,refresh),icon:const Icon(Icons.add_circle_outline),tooltip:'إضافة صنف'),if(tab==2) IconButton(onPressed:()=>changePurchasePinDialog(context),icon:const Icon(Icons.password),tooltip:'تغيير كلمة مرور المشتريات')]), body:IndexedStack(index:tab,children:[ProductsPage(key:ValueKey('p$productRevision'),mode:'أصناف'),InvoicePage(key:ValueKey('sale$invoiceRevision'),initialKind:'بيع'),InvoicePage(key:ValueKey('purchase$invoiceRevision'),initialKind:'شراء'),const RecordsPage()]), bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:(v)async{if(v==2){final pin=await askPin(context);if(pin==null)return;if(pin!=await StoreDb.instance.pin()){if(context.mounted)snack(context,'باسورد صاحب المحل غير صحيح');return;}}if(mounted)setState((){if(v==0)productRevision++;if(v==1||v==2)invoiceRevision++;tab=v;});},destinations:const [NavigationDestination(icon:Icon(Icons.inventory_2_outlined),selectedIcon:Icon(Icons.inventory_2),label:'الأصناف'),NavigationDestination(icon:Icon(Icons.point_of_sale_outlined),selectedIcon:Icon(Icons.point_of_sale),label:'فاتورة بيع'),NavigationDestination(icon:Icon(Icons.shopping_bag_outlined),selectedIcon:Icon(Icons.shopping_bag),label:'فاتورة شراء'),NavigationDestination(icon:Icon(Icons.history),label:'السجل')]));
+  @override Widget build(BuildContext context) => Scaffold(appBar:AppBar(title:Text(titles[tab],style:const TextStyle(fontWeight:FontWeight.bold)), actions:[if(tab==0) IconButton(onPressed:()=>showProductDialog(context,refresh),icon:const Icon(Icons.add_circle_outline),tooltip:'إضافة صنف'),if(tab==2) IconButton(onPressed:()=>changePurchasePinDialog(context),icon:const Icon(Icons.password),tooltip:'تغيير كلمة مرور المشتريات')]), body:IndexedStack(index:tab,children:[ProductsPage(key:ValueKey('p$productRevision'),mode:'أصناف'),InvoicePage(key:ValueKey('sale$invoiceRevision'),initialKind:'بيع'),InvoicePage(key:ValueKey('purchase$invoiceRevision'),initialKind:'شراء'),const RecordsPage()]), bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:(v)async{if(v==2&&!await requirePurchaseAccess(context))return;if(mounted)setState((){if(v==0)productRevision++;if(v==1||v==2)invoiceRevision++;tab=v;});},destinations:const [NavigationDestination(icon:Icon(Icons.inventory_2_outlined),selectedIcon:Icon(Icons.inventory_2),label:'الأصناف'),NavigationDestination(icon:Icon(Icons.point_of_sale_outlined),selectedIcon:Icon(Icons.point_of_sale),label:'فاتورة بيع'),NavigationDestination(icon:Icon(Icons.shopping_bag_outlined),selectedIcon:Icon(Icons.shopping_bag),label:'فاتورة شراء'),NavigationDestination(icon:Icon(Icons.history),label:'السجل')]));
   void refresh()=>setState((){productRevision++;invoiceRevision++;});
 }
 
 class ProductsPage extends StatefulWidget { final String mode; const ProductsPage({super.key,required this.mode}); @override State<ProductsPage> createState()=>_ProductsPageState(); }
 class _ProductsPageState extends State<ProductsPage> {
-  final search=TextEditingController(); List<Map<String,Object?>> items=[]; bool loading=true;
+  final search=TextEditingController(); List<Map<String,Object?>> items=[]; bool loading=true; int _loadRequest=0;
   @override void initState(){super.initState();load();search.addListener(load);}
   @override void dispose(){search.dispose();super.dispose();}
-  Future<void> load() async { final data=await StoreDb.instance.products(search.text); if(mounted)setState(()=>items=data..sort((a,b)=>compareArabicNames(a['name'] as String,b['name'] as String))); }
+  Future<void> load() async { final request=++_loadRequest; final data=await StoreDb.instance.products(search.text); if(!mounted||request!=_loadRequest)return; setState(()=>items=data..sort((a,b)=>compareArabicNames(a['name'] as String,b['name'] as String))); }
   @override Widget build(BuildContext context){ final isSales=widget.mode=='مبيعات'; final isPurch=widget.mode=='مشتريات'; return Column(children:[Padding(padding:const EdgeInsets.fromLTRB(16,8,16,12),child:TextField(controller:search,decoration:const InputDecoration(hintText:'ابحث عن اسم الصنف...',prefixIcon:Icon(Icons.search)))), if(isSales||isPurch) Padding(padding:const EdgeInsets.fromLTRB(16,0,16,8),child:Text(isSales?'اختار الصنف لبيع كمية منه':'اختار الصنف لشراء كمية وتحديث الأسعار',style:TextStyle(color:isSales?green:orange,fontWeight:FontWeight.w600))), Expanded(child:items.isEmpty?Center(child:Column(mainAxisSize:MainAxisSize.min,children:[Icon(Icons.inventory_2_outlined,size:54,color:Colors.blueGrey.shade200),const SizedBox(height:12),Text(search.text.isEmpty?'مفيش أصناف لسه. اضغط + لإضافة أول صنف.':'مفيش صنف بالاسم ده',style:const TextStyle(color:Colors.blueGrey))])):ListView.separated(padding:const EdgeInsets.fromLTRB(12,0,12,16),itemCount:items.length,separatorBuilder:(_,__)=>const SizedBox(height:8),itemBuilder:(context,i){final x=items[i]; final qty=x['qty'] as int; final r=(x['retail'] as num).toDouble(); final w=(x['wholesale'] as num).toDouble(); return Card(child:InkWell(borderRadius:BorderRadius.circular(18),onTap:()=>isSales?saleDialog(context,x,load):isPurch?purchaseDialog(context,x,load):showProductDialog(context,load,product:x),child:Padding(padding:const EdgeInsets.all(14),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Row(children:[Expanded(child:Text(x['name'] as String,style:const TextStyle(fontWeight:FontWeight.bold,fontSize:17))),Container(padding:const EdgeInsets.symmetric(horizontal:10,vertical:6),decoration:BoxDecoration(color:qty<=3?const Color(0xFFFFE9E6):const Color(0xFFE5F5EC),borderRadius:BorderRadius.circular(20)),child:Text('الكمية: $qty',style:TextStyle(color:qty<=3?Colors.red.shade700:green,fontWeight:FontWeight.w700)))]),const SizedBox(height:12),Row(children:[Expanded(child:priceTile('سعر القطاعي',money(r),const Color(0xFF3978C6))),const SizedBox(width:8),Expanded(child:priceTile('سعر الجملة',money(w),const Color(0xFF8265C7))),const SizedBox(width:8),Expanded(child:priceTile('إجمالي القطاعي',money(qty*r),green))]),if(isSales||isPurch) Padding(padding:const EdgeInsets.only(top:10),child:Row(mainAxisAlignment:MainAxisAlignment.end,children:[Text(isSales?'اضغط لتسجيل بيع':'اضغط لتسجيل شراء',style:TextStyle(color:isSales?green:orange,fontWeight:FontWeight.bold)),const SizedBox(width:5),Icon(Icons.chevron_left,color:isSales?green:orange)]))]))));}) )]); }
 }
 Widget priceTile(String label,String value,Color c)=>Container(padding:const EdgeInsets.all(9),decoration:BoxDecoration(color:c.withOpacity(.08),borderRadius:BorderRadius.circular(12)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(label,style:const TextStyle(fontSize:10,color:Colors.black54)),const SizedBox(height:4),FittedBox(fit:BoxFit.scaleDown,alignment:Alignment.centerRight,child:Text(value,style:TextStyle(color:c,fontWeight:FontWeight.bold,fontSize:12)))]));
@@ -431,11 +439,28 @@ Future<void> saleDialog(BuildContext context,Map<String,Object?> product,VoidCal
 
 Future<void> purchaseDialog(BuildContext context,Map<String,Object?> product,VoidCallback refresh) async {final pin=await askPin(context);if(pin==null)return;if(pin!=await StoreDb.instance.pin()){if(context.mounted)snack(context,'الباسورد غير صحيح');return;}final q=TextEditingController(text:'1');final r=TextEditingController(text:product['retail'].toString());final w=TextEditingController(text:product['wholesale'].toString());final form=GlobalKey<FormState>();final values=await showDialog<List<double>>(context:context,builder:(ctx)=>AlertDialog(title:Text('شراء ${product['name']}'),content:Form(key:form,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[Text('الكمية الحالية: ${product['qty']}',style:const TextStyle(color:Colors.blueGrey)),field(q,'الكمية المشتراة',numeric:true),field(r,'سعر القطاعي الجديد',numeric:true),field(w,'سعر الجملة الجديد',numeric:true)]))),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('إلغاء')),FilledButton(onPressed:(){if(form.currentState!.validate()&&int.parse(q.text)>0)Navigator.pop(ctx,[int.parse(q.text).toDouble(),double.parse(r.text),double.parse(w.text)]);},child:const Text('حفظ الشراء'))]));if(values==null)return;try{await StoreDb.instance.purchase(product,values[0].toInt(),values[1],values[2]);refresh();if(context.mounted)snack(context,'تم تسجيل الشراء وتحديث المخزون');}catch(e){if(context.mounted)snack(context,'حصل خطأ أثناء الحفظ');}}
 
+Future<bool> requirePurchaseAccess(BuildContext context) async {
+  final saved = await StoreDb.instance.pin();
+  if (saved.isEmpty) {
+    final next = TextEditingController();
+    final confirm = TextEditingController();
+    final ok = await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('إنشاء باسورد المشتريات'),content:Column(mainAxisSize:MainAxisSize.min,children:[TextField(controller:next,obscureText:true,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'اكتب باسورد جديد (4 أرقام على الأقل)')),const SizedBox(height:8),TextField(controller:confirm,obscureText:true,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'أكد الباسورد'))]),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('إلغاء')),FilledButton(onPressed:()=>Navigator.pop(ctx,next.text.trim().length>=4&&next.text.trim()==confirm.text.trim()),child:const Text('حفظ'))]));
+    if(ok==true){await StoreDb.instance.changePin(next.text.trim());next.dispose();confirm.dispose();return true;}
+    next.dispose();confirm.dispose();
+    if(context.mounted)snack(context,'الباسورد غير متطابق أو أقل من 4 أرقام');
+    return false;
+  }
+  final entered=await askPin(context);
+  if(entered==null)return false;
+  if(entered!=saved){if(context.mounted)snack(context,'باسورد صاحب المحل غير صحيح');return false;}
+  return true;
+}
 Future<String?> askPin(BuildContext context) async {final c=TextEditingController();return showDialog<String>(context:context,builder:(ctx)=>AlertDialog(title:const Text('إدخال باسورد المشتريات'),content:TextField(controller:c,obscureText:true,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'الباسورد')),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('إلغاء')),FilledButton(onPressed:()=>Navigator.pop(ctx,c.text),child:const Text('تأكيد'))]));}
 void snack(BuildContext context,String s)=>ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(s),behavior:SnackBarBehavior.floating));
 Future<void> changePurchasePinDialog(BuildContext context) async {
-  final current=await askPin(context); if(current==null)return;
-  if(current!=await StoreDb.instance.pin()){if(context.mounted)snack(context,'كلمة المرور الحالية غير صحيحة');return;}
+  final saved=await StoreDb.instance.pin();
+  if(saved.isNotEmpty){final current=await askPin(context); if(current==null)return;
+    if(current!=saved){if(context.mounted)snack(context,'كلمة المرور الحالية غير صحيحة');return;}}
   final next=TextEditingController();
   final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('تغيير كلمة مرور المشتريات'),content:TextField(controller:next,obscureText:true,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'كلمة المرور الجديدة (4 أرقام على الأقل)')),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('إلغاء')),FilledButton(onPressed:()=>Navigator.pop(ctx,next.text.trim().length>=4),child:const Text('حفظ'))]));
   if(ok==true){await StoreDb.instance.changePin(next.text.trim());if(context.mounted)snack(context,'تم تغيير كلمة مرور المشتريات');}
@@ -477,9 +502,9 @@ class _CashPageState extends State<CashPage> {
     return Column(children:[Padding(padding:const EdgeInsets.all(12),child:Column(children:[
       Row(children:[Expanded(child:priceTile('مبالغ داخلة',money(totals['incoming']??0),green)),const SizedBox(width:8),Expanded(child:priceTile('مبالغ خارجة',money(totals['outgoing']??0),orange))]),
       const SizedBox(height:8),priceTile('صافي الحركات المسجلة',money(totals['net']??0),navy),
-      const Text('المبالغ الداخلة والخارجة هنا منفصلة عن فواتير البيع والشراء؛ لا تسجل المبيعات مرة ثانية في هذا القسم.',style:TextStyle(fontSize:11,color:Colors.blueGrey)),
+      const Text('مبيعات فواتير البيع تُسجل تلقائيًا ضمن المبالغ الداخلة، والمصروفات تُسجل يدويًا.',style:TextStyle(fontSize:11,color:Colors.blueGrey)),
       const SizedBox(height:8),
-      Row(children:[Expanded(child:FilledButton.icon(onPressed:()=>add('داخل'),icon:const Icon(Icons.add),label:const Text('إيراد / داخل'))),const SizedBox(width:8),Expanded(child:FilledButton.tonalIcon(onPressed:()=>add('خارج'),icon:const Icon(Icons.remove),label:const Text('مصروف / خارج')))]),
+      SizedBox(width:double.infinity,child:FilledButton.tonalIcon(onPressed:()=>add('خارج'),icon:const Icon(Icons.remove),label:const Text('مصروف / خارج'))),
     ])),
     Expanded(child:rows.isEmpty?const Center(child:Text('لا توجد حركات نقدية')):ListView.builder(itemCount:rows.length,itemBuilder:(context,i){final x=rows[i];final incoming=x['kind']=='داخل';return Card(child:ListTile(leading:Icon(incoming?Icons.south_west:Icons.north_east,color:incoming?green:orange),title:Text(x['reason'] as String),subtitle:Text(dateTime(x['created_at'] as String)),trailing:Text(money((x['amount'] as num).toDouble()),style:TextStyle(fontWeight:FontWeight.bold,color:incoming?green:orange))));})),
     ]);
@@ -536,15 +561,7 @@ class BackupPage extends StatefulWidget {
 }
 class _BackupPageState extends State<BackupPage> {
   bool busy = false;
-  Future<bool> ownerAccess() async {
-    final pin = await askPin(context);
-    if (pin == null) return false;
-    if (pin != await StoreDb.instance.pin()) {
-      if (mounted) snack(context, 'باسورد صاحب المحل غير صحيح');
-      return false;
-    }
-    return true;
-  }
+  Future<bool> ownerAccess() async => requirePurchaseAccess(context);
   Future<void> backup() async {
     if (!await ownerAccess()) return;
     setState(() => busy = true);
