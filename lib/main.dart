@@ -430,7 +430,109 @@ class _ProductsPageState extends State<ProductsPage> {
   @override void dispose(){search.dispose();super.dispose();}
   void _filterChanged(){if(mounted)setState((){});}
   Future<void> load() async { final request=++_loadRequest; final data=await StoreDb.instance.products(); if(!mounted||request!=_loadRequest)return; data.sort((a,b)=>compareArabicNames(a['name'] as String,b['name'] as String)); setState(()=>items=data); }
-  @override Widget build(BuildContext context){ final isSales=widget.mode=='مبيعات'; final isPurch=widget.mode=='مشتريات'; final query=_normalizeProductSearch(search.text); final visibleItems=query.isEmpty?items:items.where((x)=>_normalizeProductSearch(x['name'] as String).contains(query)).toList(); return Column(children:[Padding(padding:const EdgeInsets.fromLTRB(16,8,16,12),child:TextField(controller:search,decoration:InputDecoration(hintText:'ابحث عن اسم الصنف...',prefixIcon:const Icon(Icons.search),suffixIcon:search.text.isEmpty?null:IconButton(onPressed:search.clear,icon:const Icon(Icons.close),tooltip:'مسح البحث'))))), if(isSales||isPurch) Padding(padding:const EdgeInsets.fromLTRB(16,0,16,8),child:Text(isSales?'اختار الصنف لبيع كمية منه':'اختار الصنف لشراء كمية وتحديث الأسعار',style:TextStyle(color:isSales?green:orange,fontWeight:FontWeight.w600))), Expanded(child:visibleItems.isEmpty?Center(child:Column(mainAxisSize:MainAxisSize.min,children:[Icon(Icons.inventory_2_outlined,size:54,color:Colors.blueGrey.shade200),const SizedBox(height:12),Text(items.isEmpty?'مفيش أصناف لسه. اضغط + لإضافة أول صنف.':'مفيش صنف بالاسم ده',style:const TextStyle(color:Colors.blueGrey))])):ListView.separated(padding:const EdgeInsets.fromLTRB(12,0,12,16),itemCount:visibleItems.length,separatorBuilder:(_,__)=>const SizedBox(height:8),itemBuilder:(context,i){final x=visibleItems[i]; final qty=x['qty'] as int; final r=(x['retail'] as num).toDouble(); final w=(x['wholesale'] as num).toDouble(); return Card(child:InkWell(borderRadius:BorderRadius.circular(18),onTap:()=>isSales?saleDialog(context,x,load):isPurch?purchaseDialog(context,x,load):showProductDialog(context,load,product:x),child:Padding(padding:const EdgeInsets.all(14),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Row(children:[Expanded(child:Text(x['name'] as String,style:const TextStyle(fontWeight:FontWeight.bold,fontSize:17))),Container(padding:const EdgeInsets.symmetric(horizontal:10,vertical:6),decoration:BoxDecoration(color:qty<=3?const Color(0xFFFFE9E6):const Color(0xFFE5F5EC),borderRadius:BorderRadius.circular(20)),child:Text('الكمية: $qty',style:TextStyle(color:qty<=3?Colors.red.shade700:green,fontWeight:FontWeight.w700)))]),const SizedBox(height:12),Row(children:[Expanded(child:priceTile('سعر القطاعي',money(r),const Color(0xFF3978C6))),const SizedBox(width:8),Expanded(child:priceTile('سعر الجملة',money(w),const Color(0xFF8265C7))),const SizedBox(width:8),Expanded(child:priceTile('إجمالي القطاعي',money(qty*r),green))]),if(isSales||isPurch) Padding(padding:const EdgeInsets.only(top:10),child:Row(mainAxisAlignment:MainAxisAlignment.end,children:[Text(isSales?'اضغط لتسجيل بيع':'اضغط لتسجيل شراء',style:TextStyle(color:isSales?green:orange,fontWeight:FontWeight.bold)),const SizedBox(width:5),Icon(Icons.chevron_left,color:isSales?green:orange)]))]))));}) )]); }
+  @override
+  Widget build(BuildContext context) {
+    final isSales = widget.mode == 'مبيعات';
+    final isPurch = widget.mode == 'مشتريات';
+    final query = _normalizeProductSearch(search.text);
+    final visibleItems = query.isEmpty
+        ? items
+        : items.where((x) => _normalizeProductSearch(x['name'] as String).contains(query)).toList();
+    return Column(children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+        child: TextField(
+          controller: search,
+          decoration: InputDecoration(
+            hintText: 'ابحث عن اسم الصنف...',
+            prefixIcon: const Icon(Icons.search),
+            suffixIcon: search.text.isEmpty
+                ? null
+                : IconButton(
+                    onPressed: search.clear,
+                    icon: const Icon(Icons.close),
+                    tooltip: 'مسح البحث',
+                  ),
+          ),
+        ),
+      ),
+      if (isSales || isPurch)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: Text(
+            isSales ? 'اختار الصنف لبيع كمية منه' : 'اختار الصنف لشراء كمية وتحديث الأسعار',
+            style: TextStyle(color: isSales ? green : orange, fontWeight: FontWeight.w600),
+          ),
+        ),
+      Expanded(
+        child: visibleItems.isEmpty
+            ? Center(
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.inventory_2_outlined, size: 54, color: Colors.blueGrey.shade200),
+                  const SizedBox(height: 12),
+                  Text(
+                    items.isEmpty ? 'مفيش أصناف لسه. اضغط + لإضافة أول صنف.' : 'مفيش صنف بالاسم ده',
+                    style: const TextStyle(color: Colors.blueGrey),
+                  ),
+                ]),
+              )
+            : ListView.separated(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+                itemCount: visibleItems.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 8),
+                itemBuilder: (context, i) {
+                  final x = visibleItems[i];
+                  final qty = x['qty'] as int;
+                  final r = (x['retail'] as num).toDouble();
+                  final w = (x['wholesale'] as num).toDouble();
+                  return Card(
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(18),
+                      onTap: () => isSales
+                          ? saleDialog(context, x, load)
+                          : isPurch
+                              ? purchaseDialog(context, x, load)
+                              : showProductDialog(context, load, product: x),
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Row(children: [
+                            Expanded(child: Text(x['name'] as String, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17))),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: qty <= 3 ? const Color(0xFFFFE9E6) : const Color(0xFFE5F5EC),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Text('الكمية: $qty', style: TextStyle(color: qty <= 3 ? Colors.red.shade700 : green, fontWeight: FontWeight.w700)),
+                            ),
+                          ]),
+                          const SizedBox(height: 12),
+                          Row(children: [
+                            Expanded(child: priceTile('سعر القطاعي', money(r), const Color(0xFF3978C6))),
+                            const SizedBox(width: 8),
+                            Expanded(child: priceTile('سعر الجملة', money(w), const Color(0xFF8265C7))),
+                            const SizedBox(width: 8),
+                            Expanded(child: priceTile('إجمالي القطاعي', money(qty * r), green)),
+                          ]),
+                          if (isSales || isPurch)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 10),
+                              child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                                Text(isSales ? 'اضغط لتسجيل بيع' : 'اضغط لتسجيل شراء', style: TextStyle(color: isSales ? green : orange, fontWeight: FontWeight.bold)),
+                                const SizedBox(width: 5),
+                                Icon(Icons.chevron_left, color: isSales ? green : orange),
+                              ]),
+                            ),
+                        ]),
+                      ),
+                    ),
+                  );
+                },
+              ),
+      ),
+    ]);
+  }
 }
 String _normalizeProductSearch(String value){return value.toLowerCase().replaceAll(RegExp(r'[ًٌٍَُِّْـ]'),'').replaceAll('أ','ا').replaceAll('إ','ا').replaceAll('آ','ا').replaceAll('ى','ي').replaceAll('ة','ه').replaceAll(RegExp(r'\s+'),' ').trim();}
 Widget priceTile(String label,String value,Color c)=>Container(padding:const EdgeInsets.all(9),decoration:BoxDecoration(color:c.withOpacity(.08),borderRadius:BorderRadius.circular(12)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(label,style:const TextStyle(fontSize:10,color:Colors.black54)),const SizedBox(height:4),FittedBox(fit:BoxFit.scaleDown,alignment:Alignment.centerRight,child:Text(value,style:TextStyle(color:c,fontWeight:FontWeight.bold,fontSize:12)))]));
