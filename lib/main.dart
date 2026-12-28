@@ -122,12 +122,12 @@ class StoreDb {
 
   Future<void> init() async {
     final path = await databaseFilePath;
-    db = await openDatabase(path, version: 5, onCreate: (d, v) async {
+    db = await openDatabase(path, version: 6, onCreate: (d, v) async {
       await d.execute('''CREATE TABLE products(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL COLLATE NOCASE UNIQUE, qty INTEGER NOT NULL DEFAULT 0, retail REAL NOT NULL DEFAULT 0, wholesale REAL NOT NULL DEFAULT 0, cost_price REAL NOT NULL DEFAULT 0)''');
       await d.execute('''CREATE TABLE logs(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, product TEXT NOT NULL, qty INTEGER NOT NULL DEFAULT 0, price REAL NOT NULL DEFAULT 0, old_retail REAL, new_retail REAL, old_wholesale REAL, new_wholesale REAL, total REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL, invoice_id INTEGER)''');
       await d.execute('''CREATE TABLE settings(k TEXT PRIMARY KEY, v TEXT NOT NULL)''');
       await d.insert('settings', {'k':'purchase_pin','v':''});
-await d.execute('''CREATE TABLE invoices(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, sale_type TEXT, customer_name TEXT NOT NULL DEFAULT '', customer_phone TEXT NOT NULL DEFAULT '', total REAL NOT NULL DEFAULT 0, cost_total REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active')''');
+await d.execute('''CREATE TABLE invoices(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, sale_type TEXT, customer_name TEXT NOT NULL DEFAULT '', customer_phone TEXT NOT NULL DEFAULT '', total REAL NOT NULL DEFAULT 0, cost_total REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active', invoice_name TEXT NOT NULL DEFAULT '')''');
 await d.execute('''CREATE TABLE invoice_items(id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_id INTEGER NOT NULL, product_id INTEGER NOT NULL, product_name TEXT NOT NULL, qty INTEGER NOT NULL, unit_price REAL NOT NULL, unit_cost REAL NOT NULL DEFAULT 0, line_total REAL NOT NULL, old_retail REAL, old_wholesale REAL, new_retail REAL, new_wholesale REAL, FOREIGN KEY(invoice_id) REFERENCES invoices(id))''');
 await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, reason TEXT NOT NULL, amount REAL NOT NULL, created_at TEXT NOT NULL)''');
       await _createSyncOutbox(d);
@@ -153,6 +153,7 @@ await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREM
         await d.execute("UPDATE settings SET v='' WHERE k='purchase_pin' AND v='1234'");
         await d.insert('settings', {'k':'purchase_pin','v':''}, conflictAlgorithm: ConflictAlgorithm.ignore);
       }
+      if (oldVersion < 6) await d.execute("ALTER TABLE invoices ADD COLUMN invoice_name TEXT NOT NULL DEFAULT ''");
     });
   }
   Future<String> get databaseFilePath async => p.join(await getDatabasesPath(), 'store_manager_v1.db');
@@ -178,7 +179,7 @@ await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREM
       if (oldR != retail || oldW != wholesale) await t.insert('logs', {'kind':'تعديل سعر','product':product['name'],'qty':0,'price':retail,'old_retail':oldR,'new_retail':retail,'old_wholesale':oldW,'new_wholesale':wholesale,'total':0,'created_at':now});
     });
   }
-  Future<int> saveInvoice({required String kind, required List<Map<String, Object?>> items, String saleType = 'قطاعي', String customerName = '', String customerPhone = ''}) async {
+  Future<int> saveInvoice({required String kind, required List<Map<String, Object?>> items, String saleType = 'قطاعي', String customerName = '', String customerPhone = '', String invoiceName = ''}) async {
     if (items.isEmpty) throw Exception('أضف صنفًا واحدًا على الأقل');
     final now = DateTime.now().toIso8601String();
     return d.transaction((t) async {
@@ -197,7 +198,7 @@ await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREM
         total += qty * unitPrice; costTotal += qty * unitCost;
         prepared.add({'product': product, 'qty': qty, 'unit_price': unitPrice, 'unit_cost': unitCost, 'line_total': qty * unitPrice, 'new_retail': item['new_retail'], 'new_wholesale': item['new_wholesale'], 'old_retail': product['retail'], 'old_wholesale': product['wholesale']});
       }
-      final invoiceId = await t.insert('invoices', {'kind': kind, 'sale_type': kind == 'بيع' ? saleType : null, 'customer_name': customerName.trim(), 'customer_phone': customerPhone.trim(), 'total': total, 'cost_total': kind == 'بيع' ? costTotal : total, 'created_at': now, 'status': 'active'});
+      final invoiceId = await t.insert('invoices', {'kind': kind, 'sale_type': kind == 'بيع' ? saleType : null, 'customer_name': customerName.trim(), 'customer_phone': customerPhone.trim(), 'total': total, 'cost_total': kind == 'بيع' ? costTotal : total, 'created_at': now, 'status': 'active', 'invoice_name': invoiceName.trim()});
       if (kind == 'بيع') {
         await t.insert('cash_movements', {'kind':'داخل','reason':'مبيعات فاتورة رقم $invoiceId','amount':total,'created_at':now});
       }
@@ -216,7 +217,7 @@ await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREM
     });
   }
 
-  Future<void> updateSaleInvoice({required int invoiceId, required List<Map<String, Object?>> items, required String saleType, required String customerName, required String customerPhone}) async {
+  Future<void> updateSaleInvoice({required int invoiceId, required List<Map<String, Object?>> items, required String saleType, required String customerName, required String customerPhone, String invoiceName = ''}) async {
     if (items.isEmpty) throw Exception('الفاتورة لازم تحتوي على صنف واحد على الأقل');
     await d.transaction((t) async {
       final headers = await t.query('invoices', where: 'id=?', whereArgs: [invoiceId], limit: 1);
@@ -239,7 +240,7 @@ await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREM
         await t.update('products', {'qty': (product['qty'] as int) - qty}, where: 'id=?', whereArgs: [id]);
         await t.insert('logs', {'kind': 'بيع', 'product': product['name'], 'qty': qty, 'price': row['unit_price'], 'total': row['line_total'], 'created_at': now, 'invoice_id': invoiceId});
       }
-      await t.update('invoices', {'sale_type': saleType, 'customer_name': customerName.trim(), 'customer_phone': customerPhone.trim(), 'total': total, 'cost_total': costTotal}, where: 'id=?', whereArgs: [invoiceId]);
+      await t.update('invoices', {'sale_type': saleType, 'customer_name': customerName.trim(), 'customer_phone': customerPhone.trim(), 'invoice_name': invoiceName.trim(), 'total': total, 'cost_total': costTotal}, where: 'id=?', whereArgs: [invoiceId]);
     });
   }
 
@@ -260,7 +261,7 @@ await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREM
     }
   }
 
-  Future<void> updatePurchaseInvoice({required int invoiceId, required List<Map<String, Object?>> items}) async {
+  Future<void> updatePurchaseInvoice({required int invoiceId, required List<Map<String, Object?>> items, String invoiceName = ''}) async {
     if (items.isEmpty) throw Exception('الفاتورة لازم تحتوي على صنف واحد على الأقل');
     await d.transaction((t) async {
       final headers = await t.query('invoices', where: 'id=?', whereArgs: [invoiceId], limit: 1);
@@ -284,7 +285,7 @@ await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREM
         await t.insert('invoice_items', {'invoice_id': invoiceId, 'product_id': id, 'product_name': product['name'], 'qty': qty, 'unit_price': unitCost, 'unit_cost': unitCost, 'line_total': qty * unitCost, 'old_retail': row['old_retail'], 'old_wholesale': row['old_wholesale'], 'new_retail': row['retail'], 'new_wholesale': row['wholesale']});
         await t.insert('logs', {'kind': 'شراء', 'product': product['name'], 'qty': qty, 'price': unitCost, 'total': qty * unitCost, 'created_at': now, 'invoice_id': invoiceId});
       }
-      await t.update('invoices', {'total': total, 'cost_total': total}, where: 'id=?', whereArgs: [invoiceId]);
+      await t.update('invoices', {'total': total, 'cost_total': total, 'invoice_name': invoiceName.trim()}, where: 'id=?', whereArgs: [invoiceId]);
     });
   }
 
@@ -473,17 +474,17 @@ Future<void> changePurchasePinDialog(BuildContext context) async {
 class InvoicePage extends StatefulWidget { final String initialKind; final int? editInvoiceId; const InvoicePage({super.key,this.initialKind='بيع',this.editInvoiceId}); @override State<InvoicePage> createState()=>_InvoicePageState(); }
 class _InvoicePageState extends State<InvoicePage> {
   String kind='بيع', saleType='قطاعي'; List<Map<String,Object?>> products=[]; final List<Map<String,Object?>> cart=[]; int? selectedId; bool loading=true, editLoaded=false;
-  final qty=TextEditingController(text:'1'), price=TextEditingController(), cost=TextEditingController(), retail=TextEditingController(), wholesale=TextEditingController(), customer=TextEditingController(), phone=TextEditingController();
+  final qty=TextEditingController(text:'1'), price=TextEditingController(), cost=TextEditingController(), retail=TextEditingController(), wholesale=TextEditingController(), customer=TextEditingController(), phone=TextEditingController(), invoiceName=TextEditingController();
   @override void initState(){super.initState();kind=widget.initialKind;loadProducts();}
-  @override void dispose(){qty.dispose();price.dispose();cost.dispose();retail.dispose();wholesale.dispose();customer.dispose();phone.dispose();super.dispose();}
+  @override void dispose(){qty.dispose();price.dispose();cost.dispose();retail.dispose();wholesale.dispose();customer.dispose();phone.dispose();invoiceName.dispose();super.dispose();}
   Future<void> loadProducts() async { final p=await StoreDb.instance.products(); if(!mounted)return; setState((){products=p;loading=false;if(p.isNotEmpty){selectedId??=p.first['id'] as int;syncFields();}}); if(widget.editInvoiceId!=null&&!editLoaded)await loadExisting(); }
-  Future<void> loadExisting() async {final id=widget.editInvoiceId!;final headers=await StoreDb.instance.d.query('invoices',where:'id=?',whereArgs:[id],limit:1);if(headers.isEmpty)return;final h=headers.first;final lines=await StoreDb.instance.invoiceItems(id);if(!mounted)return;setState((){editLoaded=true;saleType=(h['sale_type'] as String?)??'قطاعي';customer.text=(h['customer_name'] as String?)??'';phone.text=(h['customer_phone'] as String?)??'';for(final line in lines){Map<String,Object?>? p;for(final candidate in products){if(candidate['id']==line['product_id']){p=candidate;break;}}if(p!=null){cart.add({'product_id':p['id'],'name':line['product_name'],'qty':line['qty'],'unit_price':(line['unit_price'] as num).toDouble(),'unit_cost':(line['unit_cost'] as num).toDouble(),'new_retail':p['retail'],'new_wholesale':p['wholesale']});}}});}
+  Future<void> loadExisting() async {final id=widget.editInvoiceId!;final headers=await StoreDb.instance.d.query('invoices',where:'id=?',whereArgs:[id],limit:1);if(headers.isEmpty)return;final h=headers.first;final lines=await StoreDb.instance.invoiceItems(id);if(!mounted)return;setState((){editLoaded=true;saleType=(h['sale_type'] as String?)??'قطاعي';customer.text=(h['customer_name'] as String?)??'';phone.text=(h['customer_phone'] as String?)??'';invoiceName.text=(h['invoice_name'] as String?)??'';for(final line in lines){Map<String,Object?>? p;for(final candidate in products){if(candidate['id']==line['product_id']){p=candidate;break;}}if(p!=null){cart.add({'product_id':p['id'],'name':line['product_name'],'qty':line['qty'],'unit_price':(line['unit_price'] as num).toDouble(),'unit_cost':(line['unit_cost'] as num).toDouble(),'new_retail':p['retail'],'new_wholesale':p['wholesale']});}}});}
   Map<String,Object?>? get selected { for(final p in products){if(p['id']==selectedId)return p;} return null; }
   void syncFields(){final p=selected;if(p==null)return;price.text=kind=='بيع'?((saleType=='جملة'?p['wholesale']:p['retail']) as num).toString():((p['cost_price'] as num?)??0).toString();cost.text=((p['cost_price'] as num?)??0).toString();retail.text=p['retail'].toString();wholesale.text=p['wholesale'].toString();}
   double get total=>cart.fold(0.0,(s,x)=>s+(x['qty'] as int)*(x['unit_price'] as double));
   Future<void> addLine() async { final p=selected; if(p==null)return; final q=int.tryParse(qty.text)??0; final unit=double.tryParse(price.text)??-1; final unitCost=kind=='بيع'?(double.tryParse(cost.text)??0):unit; final newRetail=double.tryParse(retail.text); final newWholesale=double.tryParse(wholesale.text); if(q<1||unit<0||unitCost<0||(kind=='شراء'&&(newRetail==null||newWholesale==null||newRetail<0||newWholesale<0))){snack(context,'راجع الكمية والأسعار');return;} if(kind=='بيع'&&q>(p['qty'] as int)){snack(context,'الكمية أكبر من المتاح');return;} if(cart.any((x)=>x['product_id']==selectedId)){snack(context,'الصنف مضاف بالفعل؛ احذف السطر وعدّله');return;} setState(()=>cart.add({'product_id':selectedId,'name':p['name'],'qty':q,'unit_price':unit,'unit_cost':unitCost,'new_retail':newRetail??0,'new_wholesale':newWholesale??0})); qty.text='1'; }
-  Future<void> save() async { if(cart.isEmpty){snack(context,'أضف أصناف الفاتورة أولًا');return;} try {if(widget.editInvoiceId!=null){if(kind=='شراء'){await StoreDb.instance.updatePurchaseInvoice(invoiceId:widget.editInvoiceId!,items:cart);}else{await StoreDb.instance.updateSaleInvoice(invoiceId:widget.editInvoiceId!,items:cart,saleType:saleType,customerName:customer.text,customerPhone:phone.text);}}else{await StoreDb.instance.saveInvoice(kind:kind,items:cart,saleType:saleType,customerName:customer.text,customerPhone:phone.text);}if(!mounted)return;setState(()=>cart.clear());if(widget.editInvoiceId!=null){snack(context,kind=='شراء'?'تم تعديل فاتورة الشراء وتحديث المخزون':'تم تعديل الفاتورة وتحديث المخزون');Navigator.of(context).pop();return;}await loadProducts();if(mounted)snack(context,'تم حفظ الفاتورة وتحديث المخزون');}catch(e){if(mounted)snack(context,e.toString().replaceFirst('Exception: ','') );} }
-  @override Widget build(BuildContext context){return loading?const Center(child:CircularProgressIndicator()):products.isEmpty?const Center(child:Text('أضف أصنافًا أولًا من قسم الأصناف')):Column(children:[Padding(padding:const EdgeInsets.all(12),child:Column(children:[Align(alignment:Alignment.centerRight,child:Text(kind=='بيع'?'فاتورة بيع متعددة الأصناف':'فاتورة شراء متعددة الأصناف',style:const TextStyle(fontWeight:FontWeight.bold,color:navy))),if(kind=='بيع')Row(children:[const Text('نوع البيع:'),const SizedBox(width:10),ChoiceChip(label:const Text('قطاعي'),selected:saleType=='قطاعي',onSelected:(_){setState((){saleType='قطاعي';syncFields();});}),const SizedBox(width:8),ChoiceChip(label:const Text('جملة'),selected:saleType=='جملة',onSelected:(_){setState((){saleType='جملة';syncFields();});})]),DropdownButtonFormField<int>(value:selectedId,decoration:const InputDecoration(labelText:'اختيار الصنف'),items:products.map((x)=>DropdownMenuItem(value:x['id'] as int,child:Text('${x['name']} — المتاح ${x['qty']}'))).toList(),onChanged:(v){setState(()=>selectedId=v);syncFields();}),const SizedBox(height:8),Row(children:[Expanded(child:field(qty,'الكمية',numeric:true)),const SizedBox(width:8),Expanded(child:field(price,kind=='بيع'?'سعر البيع للوحدة':'تكلفة الشراء للوحدة',numeric:true))]),if(kind=='شراء')... [Row(children:[Expanded(child:field(retail,'سعر القطاعي الجديد',numeric:true)),const SizedBox(width:8),Expanded(child:field(wholesale,'سعر الجملة الجديد',numeric:true))])],if(kind=='بيع')... [field(customer,'اسم المشتري'),field(phone,'رقم هاتف المشتري')],SizedBox(width:double.infinity,child:OutlinedButton.icon(onPressed:addLine,icon:const Icon(Icons.add),label:const Text('إضافة الصنف للفاتورة')))])),Expanded(child:cart.isEmpty?const Center(child:Text('الفاتورة فارغة — أضف أول صنف')):ListView.builder(itemCount:cart.length,itemBuilder:(context,i){final x=cart[i];return Card(child:ListTile(title:Text(x['name'] as String),subtitle:Text('${x['qty']} × ${money(x['unit_price'] as double)}'),trailing:Row(mainAxisSize:MainAxisSize.min,children:[Text(money((x['qty'] as int)*(x['unit_price'] as double))),IconButton(onPressed:()=>setState(()=>cart.removeAt(i)),icon:const Icon(Icons.delete_outline))])));})),SafeArea(child:Container(padding:const EdgeInsets.all(12),decoration:const BoxDecoration(color:Colors.white),child:Row(children:[Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[const Text('إجمالي الفاتورة'),Text(money(total),style:const TextStyle(fontSize:19,fontWeight:FontWeight.bold,color:navy))])),FilledButton.icon(onPressed:save,icon:const Icon(Icons.save),label:Text(widget.editInvoiceId!=null?'حفظ التعديلات':kind=='بيع'?'حفظ فاتورة البيع':'حفظ فاتورة الشراء'))])))]);}
+  Future<void> save() async { if(cart.isEmpty){snack(context,'أضف أصناف الفاتورة أولًا');return;} try {if(widget.editInvoiceId!=null){if(kind=='شراء'){await StoreDb.instance.updatePurchaseInvoice(invoiceId:widget.editInvoiceId!,items:cart,invoiceName:invoiceName.text);}else{await StoreDb.instance.updateSaleInvoice(invoiceId:widget.editInvoiceId!,items:cart,saleType:saleType,customerName:customer.text,customerPhone:phone.text,invoiceName:invoiceName.text);}}else{await StoreDb.instance.saveInvoice(kind:kind,items:cart,saleType:saleType,customerName:customer.text,customerPhone:phone.text,invoiceName:invoiceName.text);}if(!mounted)return;setState(()=>cart.clear());if(widget.editInvoiceId!=null){snack(context,kind=='شراء'?'تم تعديل فاتورة الشراء وتحديث المخزون':'تم تعديل الفاتورة وتحديث المخزون');Navigator.of(context).pop();return;}await loadProducts();if(mounted)snack(context,'تم حفظ الفاتورة وتحديث المخزون');}catch(e){if(mounted)snack(context,e.toString().replaceFirst('Exception: ','') );} }
+  @override Widget build(BuildContext context){return loading?const Center(child:CircularProgressIndicator()):products.isEmpty?const Center(child:Text('أضف أصنافًا أولًا من قسم الأصناف')):Column(children:[Padding(padding:const EdgeInsets.all(12),child:Column(children:[Align(alignment:Alignment.centerRight,child:Text(kind=='بيع'?'فاتورة بيع متعددة الأصناف':'فاتورة شراء متعددة الأصناف',style:const TextStyle(fontWeight:FontWeight.bold,color:navy))),if(kind=='بيع')Row(children:[const Text('نوع البيع:'),const SizedBox(width:10),ChoiceChip(label:const Text('قطاعي'),selected:saleType=='قطاعي',onSelected:(_){setState((){saleType='قطاعي';syncFields();});}),const SizedBox(width:8),ChoiceChip(label:const Text('جملة'),selected:saleType=='جملة',onSelected:(_){setState((){saleType='جملة';syncFields();});})]),DropdownButtonFormField<int>(value:selectedId,decoration:const InputDecoration(labelText:'اختيار الصنف'),items:products.map((x)=>DropdownMenuItem(value:x['id'] as int,child:Text('${x['name']} — المتاح ${x['qty']}'))).toList(),onChanged:(v){setState(()=>selectedId=v);syncFields();}),const SizedBox(height:8),Row(children:[Expanded(child:field(qty,'الكمية',numeric:true)),const SizedBox(width:8),Expanded(child:field(price,kind=='بيع'?'سعر البيع للوحدة':'تكلفة الشراء للوحدة',numeric:true))]),if(kind=='شراء')... [Row(children:[Expanded(child:field(retail,'سعر القطاعي الجديد',numeric:true)),const SizedBox(width:8),Expanded(child:field(wholesale,'سعر الجملة الجديد',numeric:true))])],if(kind=='بيع')... [field(customer,'اسم المشتري'),field(phone,'رقم هاتف المشتري')],field(invoiceName,'اسم الفاتورة أو وصفها (اختياري)'),SizedBox(width:double.infinity,child:OutlinedButton.icon(onPressed:addLine,icon:const Icon(Icons.add),label:const Text('إضافة الصنف للفاتورة')))])),Expanded(child:cart.isEmpty?const Center(child:Text('الفاتورة فارغة — أضف أول صنف')):ListView.builder(itemCount:cart.length,itemBuilder:(context,i){final x=cart[i];return Card(child:ListTile(title:Text(x['name'] as String),subtitle:Text('${x['qty']} × ${money(x['unit_price'] as double)}'),trailing:Row(mainAxisSize:MainAxisSize.min,children:[Text(money((x['qty'] as int)*(x['unit_price'] as double))),IconButton(onPressed:()=>setState(()=>cart.removeAt(i)),icon:const Icon(Icons.delete_outline))])));})),SafeArea(child:Container(padding:const EdgeInsets.all(12),decoration:const BoxDecoration(color:Colors.white),child:Row(children:[Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[const Text('إجمالي الفاتورة'),Text(money(total),style:const TextStyle(fontSize:19,fontWeight:FontWeight.bold,color:navy))])),FilledButton.icon(onPressed:save,icon:const Icon(Icons.save),label:Text(widget.editInvoiceId!=null?'حفظ التعديلات':kind=='بيع'?'حفظ فاتورة البيع':'حفظ فاتورة الشراء'))])))]);}
 }
 
 class InventoryPage extends StatefulWidget {const InventoryPage({super.key});@override State<InventoryPage> createState()=>_InventoryPageState();}
@@ -520,7 +521,7 @@ class _InvoiceHistoryPageState extends State<InvoiceHistoryPage> {
   Future<void> details(Map<String,Object?> invoice) async {
     final items=await StoreDb.instance.invoiceItems(invoice['id'] as int); if(!mounted)return;
     await showDialog<void>(context:context,builder:(ctx)=>AlertDialog(
-      title:Text('${invoice['kind']=='بيع'?'فاتورة بيع':'فاتورة شراء'} رقم ${invoice['id']}'),
+      title:Text((invoice['invoice_name'] as String? ?? '').trim().isNotEmpty?(invoice['invoice_name'] as String):'${invoice['kind']=='بيع'?'فاتورة بيع':'فاتورة شراء'} رقم ${invoice['id']}'),
       content:SizedBox(width:360,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
         if((invoice['customer_name'] as String).isNotEmpty)Text('المشتري: ${invoice['customer_name']}'),
         if((invoice['customer_phone'] as String).isNotEmpty)Text('الهاتف: ${invoice['customer_phone']}'),
@@ -551,7 +552,7 @@ class _InvoiceHistoryPageState extends State<InvoiceHistoryPage> {
     if(rows.isEmpty)return const Center(child:Text('لا توجد فواتير محفوظة'));
     return RefreshIndicator(onRefresh:load,child:ListView.builder(padding:const EdgeInsets.all(12),itemCount:rows.length,itemBuilder:(context,i){
       final x=rows[i];final sale=x['kind']=='بيع';
-      return Card(child:ListTile(onTap:()=>details(x),leading:CircleAvatar(backgroundColor:(sale?green:orange).withOpacity(.12),child:Icon(sale?Icons.point_of_sale:Icons.shopping_bag,color:sale?green:orange)),title:Text('${sale?'بيع':'شراء'} — فاتورة #${x['id']}${x['status']=='cancelled'?' • ملغاة':''}'),subtitle:Text('${dateTime(x['created_at'] as String)}${(x['customer_name'] as String).isEmpty?'':' • ${x['customer_name']}'}'),trailing:Text(money((x['total'] as num).toDouble()),style:const TextStyle(fontWeight:FontWeight.bold))));
+      return Card(child:ListTile(onTap:()=>details(x),leading:CircleAvatar(backgroundColor:(sale?green:orange).withOpacity(.12),child:Icon(sale?Icons.point_of_sale:Icons.shopping_bag,color:sale?green:orange)),title:Text('${(x['invoice_name'] as String? ?? '').trim().isNotEmpty?x['invoice_name']:'${sale?'بيع':'شراء'} — فاتورة #${x['id']}'}${x['status']=='cancelled'?' • ملغاة':''}'),subtitle:Text('${dateTime(x['created_at'] as String)}${(x['customer_name'] as String).isEmpty?'':' • ${x['customer_name']}'}'),trailing:Text(money((x['total'] as num).toDouble()),style:const TextStyle(fontWeight:FontWeight.bold))));
     }));
   }
 }
