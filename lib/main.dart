@@ -97,7 +97,7 @@ class StoreDb {
   }
 
   Future<List<Map<String, Object?>>> pendingSyncEvents({int limit = 100}) async {
-    final safeLimit = limit.clamp(1, 500);
+    final safeLimit = limit.clamp(1, 500).toInt();
     return d.query('sync_outbox', where: 'sent_at IS NULL', orderBy: 'id ASC', limit: safeLimit);
   }
 
