@@ -53,6 +53,11 @@ jobs:
                   r"\g<1>36",
                   updated,
               )
+              updated = re.sub(
+                  r"(compileSdk\s+)(?:flutter\.compileSdkVersion|[0-9]+)",
+                  r"\g<1>36",
+                  updated,
+              )
               if updated == source:
                   raise SystemExit(f"Could not identify compileSdk setting in {path}")
               path.write_text(updated)
