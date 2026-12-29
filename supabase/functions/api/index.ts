@@ -15,7 +15,7 @@ Deno.serve(async req => {
     const body=await req.json(); const action=String(body.action??'');
     if(action==='create_store' || action==='get_my_store') {
       const bearer=req.headers.get('authorization')??'';
-      const jwt=bearer.replace(/^Bearer\\s+/i,'');
+      const jwt=bearer.replace(/^Bearer\s+/i,'');
       if(!jwt) return json({error:'authentication_required'},401);
       const {data:{user},error:authError}=await supabase.auth.getUser(jwt);
       if(authError || !user) return json({error:'invalid_session'},401);
