@@ -5,9 +5,14 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart' as p;
 import 'package:intl/intl.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'account_pages.dart';
 
+const supabaseUrl = 'https://ivojohpkneiovbwqzjkv.supabase.co';
+const supabasePublishableKey = 'sb_publishable_HeVX-_pSfGNrjdjBWSSuCg_Tli0NXpB';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await Supabase.initialize(url: supabaseUrl, anonKey: supabasePublishableKey);
   await StoreDb.instance.init();
   runApp(const StoreApp());
 }
@@ -424,13 +429,13 @@ await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREM
 
 class StoreApp extends StatelessWidget {
   const StoreApp({super.key});
-  @override Widget build(BuildContext context) => MaterialApp(title:'Algendy Group', debugShowCheckedModeBanner:false, theme:ThemeData(useMaterial3:true, colorScheme:ColorScheme.fromSeed(seedColor:navy), scaffoldBackgroundColor:bg, appBarTheme:const AppBarTheme(backgroundColor:bg, foregroundColor:navy, centerTitle:false), cardTheme:CardThemeData(color:Colors.white,elevation:0,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(18))), inputDecorationTheme:InputDecorationTheme(filled:true,fillColor:Colors.white,border:OutlineInputBorder(borderRadius:BorderRadius.circular(14),borderSide:BorderSide.none),contentPadding:const EdgeInsets.symmetric(horizontal:14,vertical:14))), locale:const Locale('ar'), supportedLocales:const [Locale('ar'),Locale('en')], localizationsDelegates:const [GlobalMaterialLocalizations.delegate,GlobalWidgetsLocalizations.delegate,GlobalCupertinoLocalizations.delegate], home:const HomePage());
+  @override Widget build(BuildContext context) => MaterialApp(title:'Algendy Group', debugShowCheckedModeBanner:false, theme:ThemeData(useMaterial3:true, colorScheme:ColorScheme.fromSeed(seedColor:navy), scaffoldBackgroundColor:bg, appBarTheme:const AppBarTheme(backgroundColor:bg, foregroundColor:navy, centerTitle:false), cardTheme:CardThemeData(color:Colors.white,elevation:0,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(18))), inputDecorationTheme:InputDecorationTheme(filled:true,fillColor:Colors.white,border:OutlineInputBorder(borderRadius:BorderRadius.circular(14),borderSide:BorderSide.none),contentPadding:const EdgeInsets.symmetric(horizontal:14,vertical:14))), locale:const Locale('ar'), supportedLocales:const [Locale('ar'),Locale('en')], localizationsDelegates:const [GlobalMaterialLocalizations.delegate,GlobalWidgetsLocalizations.delegate,GlobalCupertinoLocalizations.delegate], home:const AccountGate(home:HomePage()));
 }
 
 class HomePage extends StatefulWidget { const HomePage({super.key}); @override State<HomePage> createState()=>_HomePageState(); }
 class _HomePageState extends State<HomePage> {
   int tab=0, productRevision=0, invoiceRevision=0; final titles=['الأصناف','فاتورة بيع','فاتورة شراء','السجل'];
-  @override Widget build(BuildContext context) => Scaffold(appBar:AppBar(title:Text(titles[tab],style:const TextStyle(fontWeight:FontWeight.bold)), actions:[if(tab==0) IconButton(onPressed:()=>showProductDialog(context,refresh),icon:const Icon(Icons.add_circle_outline),tooltip:'إضافة صنف'),if(tab==2) IconButton(onPressed:()=>changePurchasePinDialog(context),icon:const Icon(Icons.password),tooltip:'تغيير كلمة مرور المشتريات')]), body:IndexedStack(index:tab,children:[ProductsPage(key:ValueKey('p$productRevision'),mode:'أصناف'),InvoicePage(key:ValueKey('sale$invoiceRevision'),initialKind:'بيع'),InvoicePage(key:ValueKey('purchase$invoiceRevision'),initialKind:'شراء'),const RecordsPage()]), bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:(v)async{if(v==2&&!await requirePurchaseAccess(context))return;if(mounted)setState((){if(v==0)productRevision++;if(v==1||v==2)invoiceRevision++;tab=v;});},destinations:const [NavigationDestination(icon:Icon(Icons.inventory_2_outlined),selectedIcon:Icon(Icons.inventory_2),label:'الأصناف'),NavigationDestination(icon:Icon(Icons.point_of_sale_outlined),selectedIcon:Icon(Icons.point_of_sale),label:'فاتورة بيع'),NavigationDestination(icon:Icon(Icons.shopping_bag_outlined),selectedIcon:Icon(Icons.shopping_bag),label:'فاتورة شراء'),NavigationDestination(icon:Icon(Icons.history),label:'السجل')]));
+  @override Widget build(BuildContext context) => Scaffold(appBar:AppBar(title:Text(titles[tab],style:const TextStyle(fontWeight:FontWeight.bold)), actions:[if(tab==0) IconButton(onPressed:()=>showProductDialog(context,refresh),icon:const Icon(Icons.add_circle_outline),tooltip:'إضافة صنف'),if(tab==2) IconButton(onPressed:()=>changePurchasePinDialog(context),icon:const Icon(Icons.password),tooltip:'تغيير كلمة مرور المشتريات'),IconButton(onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const ManagerPage())),icon:const Icon(Icons.manage_accounts_outlined),tooltip:'إدارة المحل')]), body:IndexedStack(index:tab,children:[ProductsPage(key:ValueKey('p$productRevision'),mode:'أصناف'),InvoicePage(key:ValueKey('sale$invoiceRevision'),initialKind:'بيع'),InvoicePage(key:ValueKey('purchase$invoiceRevision'),initialKind:'شراء'),const RecordsPage()]), bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:(v)async{if(v==2&&!await requirePurchaseAccess(context))return;if(mounted)setState((){if(v==0)productRevision++;if(v==1||v==2)invoiceRevision++;tab=v;});},destinations:const [NavigationDestination(icon:Icon(Icons.inventory_2_outlined),selectedIcon:Icon(Icons.inventory_2),label:'الأصناف'),NavigationDestination(icon:Icon(Icons.point_of_sale_outlined),selectedIcon:Icon(Icons.point_of_sale),label:'فاتورة بيع'),NavigationDestination(icon:Icon(Icons.shopping_bag_outlined),selectedIcon:Icon(Icons.shopping_bag),label:'فاتورة شراء'),NavigationDestination(icon:Icon(Icons.history),label:'السجل')]));
   void refresh()=>setState((){productRevision++;invoiceRevision++;});
 }
 
