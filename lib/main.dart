@@ -17,7 +17,7 @@ const supabasePublishableKey = 'sb_publishable_HeVX-_pSfGNrjdjBWSSuCg_Tli0NXpB';
 
 Uri _validatedSupabaseEndpoint() {
   // Fail early if a future edit accidentally introduces whitespace or a malformed host.
-  if (supabaseUrl.trim() != supabaseUrl || RegExp(r'\\s').hasMatch(supabaseUrl)) {
+  if (supabaseUrl.trim() != supabaseUrl || RegExp(r'\s').hasMatch(supabaseUrl)) {
     throw StateError('Supabase URL contains whitespace');
   }
   final endpoint = Uri.parse(supabaseUrl);
