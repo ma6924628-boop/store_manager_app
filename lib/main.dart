@@ -66,7 +66,7 @@ class StoreDb {
       'products': ['id','name','qty','retail','wholesale','cost_price'],
       'logs': ['id','kind','product','qty','price','old_retail','new_retail','old_wholesale','new_wholesale','total','created_at','invoice_id'],
       'invoices': ['id','kind','sale_type','customer_name','customer_phone','total','cost_total','created_at','status'],
-      'invoice_items': ['id','invoice_id','product_id','product_name','qty','unit_price','unit_cost','line_total','old_retail','old_wholesale','new_retail','new_wholesale'],
+      'invoice_items': ['id','invoice_id','product_id','product_name','qty','unit_price','unit_cost','unit_wholesale','line_total','old_retail','old_wholesale','new_retail','new_wholesale'],
       'cash_movements': ['id','kind','reason','amount','created_at'],
     };
     String eventId() => "lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))),2) || '-' || substr('89ab', abs(random()) % 4 + 1, 1) || substr(lower(hex(randomblob(2))),2) || '-' || lower(hex(randomblob(6)))";
@@ -122,13 +122,13 @@ class StoreDb {
 
   Future<void> init() async {
     final path = await databaseFilePath;
-    db = await openDatabase(path, version: 6, onCreate: (d, v) async {
+    db = await openDatabase(path, version: 7, onCreate: (d, v) async {
       await d.execute('''CREATE TABLE products(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL COLLATE NOCASE UNIQUE, qty INTEGER NOT NULL DEFAULT 0, retail REAL NOT NULL DEFAULT 0, wholesale REAL NOT NULL DEFAULT 0, cost_price REAL NOT NULL DEFAULT 0)''');
       await d.execute('''CREATE TABLE logs(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, product TEXT NOT NULL, qty INTEGER NOT NULL DEFAULT 0, price REAL NOT NULL DEFAULT 0, old_retail REAL, new_retail REAL, old_wholesale REAL, new_wholesale REAL, total REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL, invoice_id INTEGER)''');
       await d.execute('''CREATE TABLE settings(k TEXT PRIMARY KEY, v TEXT NOT NULL)''');
       await d.insert('settings', {'k':'purchase_pin','v':''});
 await d.execute('''CREATE TABLE invoices(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, sale_type TEXT, customer_name TEXT NOT NULL DEFAULT '', customer_phone TEXT NOT NULL DEFAULT '', total REAL NOT NULL DEFAULT 0, cost_total REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active', invoice_name TEXT NOT NULL DEFAULT '')''');
-await d.execute('''CREATE TABLE invoice_items(id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_id INTEGER NOT NULL, product_id INTEGER NOT NULL, product_name TEXT NOT NULL, qty INTEGER NOT NULL, unit_price REAL NOT NULL, unit_cost REAL NOT NULL DEFAULT 0, line_total REAL NOT NULL, old_retail REAL, old_wholesale REAL, new_retail REAL, new_wholesale REAL, FOREIGN KEY(invoice_id) REFERENCES invoices(id))''');
+await d.execute('''CREATE TABLE invoice_items(id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_id INTEGER NOT NULL, product_id INTEGER NOT NULL, product_name TEXT NOT NULL, qty INTEGER NOT NULL, unit_price REAL NOT NULL, unit_cost REAL NOT NULL DEFAULT 0, unit_wholesale REAL NOT NULL DEFAULT 0, line_total REAL NOT NULL, old_retail REAL, old_wholesale REAL, new_retail REAL, new_wholesale REAL, FOREIGN KEY(invoice_id) REFERENCES invoices(id))''');
 await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, reason TEXT NOT NULL, amount REAL NOT NULL, created_at TEXT NOT NULL)''');
       await _createSyncOutbox(d);
     }, onUpgrade: (d, oldVersion, newVersion) async {
@@ -154,6 +154,14 @@ await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREM
         await d.insert('settings', {'k':'purchase_pin','v':''}, conflictAlgorithm: ConflictAlgorithm.ignore);
       }
       if (oldVersion < 6) await d.execute("ALTER TABLE invoices ADD COLUMN invoice_name TEXT NOT NULL DEFAULT ''");
+      if (oldVersion < 7) {
+        await d.execute('ALTER TABLE invoice_items ADD COLUMN unit_wholesale REAL NOT NULL DEFAULT 0');
+        await d.execute("UPDATE invoice_items SET unit_wholesale=COALESCE(old_wholesale,(SELECT wholesale FROM products WHERE products.id=invoice_items.product_id),0) WHERE unit_wholesale=0");
+        await d.execute('DROP TRIGGER IF EXISTS sync_invoice_items_insert');
+        await d.execute('DROP TRIGGER IF EXISTS sync_invoice_items_update');
+        await d.execute('DROP TRIGGER IF EXISTS sync_invoice_items_delete');
+        await _createSyncOutbox(d);
+      }
     });
   }
   Future<String> get databaseFilePath async => p.join(await getDatabasesPath(), 'store_manager_v1.db');
@@ -196,7 +204,7 @@ await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREM
         final unitCost = kind == 'بيع' ? (product['cost_price'] as num).toDouble() : (item['unit_cost'] as num).toDouble();
         if (kind == 'بيع' && qty > (product['qty'] as int)) throw Exception('الكمية المطلوبة من ${product['name']} أكبر من المتاح');
         total += qty * unitPrice; costTotal += qty * unitCost;
-        prepared.add({'product': product, 'qty': qty, 'unit_price': unitPrice, 'unit_cost': unitCost, 'line_total': qty * unitPrice, 'new_retail': item['new_retail'], 'new_wholesale': item['new_wholesale'], 'old_retail': product['retail'], 'old_wholesale': product['wholesale']});
+        prepared.add({'product': product, 'qty': qty, 'unit_price': unitPrice, 'unit_cost': unitCost, 'unit_wholesale': kind == 'بيع' ? (product['wholesale'] as num).toDouble() : 0.0, 'line_total': qty * unitPrice, 'new_retail': item['new_retail'], 'new_wholesale': item['new_wholesale'], 'old_retail': product['retail'], 'old_wholesale': product['wholesale']});
       }
       final invoiceId = await t.insert('invoices', {'kind': kind, 'sale_type': kind == 'بيع' ? saleType : null, 'customer_name': customerName.trim(), 'customer_phone': customerPhone.trim(), 'total': total, 'cost_total': kind == 'بيع' ? costTotal : total, 'created_at': now, 'status': 'active', 'invoice_name': invoiceName.trim()});
       if (kind == 'بيع') {
@@ -205,7 +213,7 @@ await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREM
       for (final row in prepared) {
         final product = row['product'] as Map<String, Object?>; final qty = row['qty'] as int; final id = product['id'] as int;
         final unitPrice = row['unit_price'] as double; final unitCost = row['unit_cost'] as double;
-        await t.insert('invoice_items', {'invoice_id': invoiceId, 'product_id': id, 'product_name': product['name'], 'qty': qty, 'unit_price': unitPrice, 'unit_cost': unitCost, 'line_total': row['line_total'], 'old_retail': row['old_retail'], 'old_wholesale': row['old_wholesale'], 'new_retail': row['new_retail'], 'new_wholesale': row['new_wholesale']});
+        await t.insert('invoice_items', {'invoice_id': invoiceId, 'product_id': id, 'product_name': product['name'], 'qty': qty, 'unit_price': unitPrice, 'unit_cost': unitCost, 'unit_wholesale': row['unit_wholesale'], 'line_total': row['line_total'], 'old_retail': row['old_retail'], 'old_wholesale': row['old_wholesale'], 'new_retail': row['new_retail'], 'new_wholesale': row['new_wholesale']});
         if (kind == 'بيع') {
           await t.update('products', {'qty': (product['qty'] as int) - qty}, where: 'id=?', whereArgs: [id]);
         } else {
@@ -230,13 +238,13 @@ await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREM
         if (found.isEmpty) throw Exception('أحد الأصناف لم يعد موجودًا');
         final product = found.first; final qty = item['qty'] as int; final unit = (item['unit_price'] as num).toDouble();
         if (qty < 1 || qty > (product['qty'] as int)) throw Exception('الكمية المطلوبة من ' + product['name'].toString() + ' أكبر من المتاح');
-        final unitCost = (product['cost_price'] as num).toDouble(); total += qty * unit; costTotal += qty * unitCost;
-        prepared.add({'product': product, 'qty': qty, 'unit_price': unit, 'unit_cost': unitCost, 'line_total': qty * unit});
+        final unitCost = (product['cost_price'] as num).toDouble(); final unitWholesale = (product['wholesale'] as num).toDouble(); total += qty * unit; costTotal += qty * unitCost;
+        prepared.add({'product': product, 'qty': qty, 'unit_price': unit, 'unit_cost': unitCost, 'unit_wholesale': unitWholesale, 'line_total': qty * unit});
       }
       await t.delete('invoice_items', where: 'invoice_id=?', whereArgs: [invoiceId]); await t.delete('logs', where: 'invoice_id=?', whereArgs: [invoiceId]);
       final now = DateTime.now().toIso8601String();
       for (final row in prepared) { final product = row['product'] as Map<String, Object?>; final qty = row['qty'] as int; final id = product['id'] as int;
-        await t.insert('invoice_items', {'invoice_id': invoiceId, 'product_id': id, 'product_name': product['name'], 'qty': qty, 'unit_price': row['unit_price'], 'unit_cost': row['unit_cost'], 'line_total': row['line_total']});
+        await t.insert('invoice_items', {'invoice_id': invoiceId, 'product_id': id, 'product_name': product['name'], 'qty': qty, 'unit_price': row['unit_price'], 'unit_cost': row['unit_cost'], 'unit_wholesale': row['unit_wholesale'], 'line_total': row['line_total']});
         await t.update('products', {'qty': (product['qty'] as int) - qty}, where: 'id=?', whereArgs: [id]);
         await t.insert('logs', {'kind': 'بيع', 'product': product['name'], 'qty': qty, 'price': row['unit_price'], 'total': row['line_total'], 'created_at': now, 'invoice_id': invoiceId});
       }
@@ -377,11 +385,13 @@ await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREM
 
   Future<Map<String, double>> dailySummary(String day) async {
     final sales = await d.query('invoices', where: "kind='بيع' AND status='active' AND substr(created_at,1,10)=?", whereArgs: [day]);
-    var retail = 0.0, wholesale = 0.0, revenue = 0.0, cost = 0.0;
-    for (final invoice in sales) { final amount = (invoice['total'] as num).toDouble(); revenue += amount; cost += (invoice['cost_total'] as num).toDouble(); if (invoice['sale_type'] == 'جملة') wholesale += amount; else retail += amount; }
+    var retail = 0.0, wholesale = 0.0, revenue = 0.0;
+    for (final invoice in sales) { final amount = (invoice['total'] as num).toDouble(); revenue += amount; if (invoice['sale_type'] == 'جملة') wholesale += amount; else retail += amount; }
+    final profitRows = await d.rawQuery("SELECT COALESCE(SUM((ii.unit_price-ii.unit_wholesale)*ii.qty),0) AS profit FROM invoice_items ii INNER JOIN invoices i ON i.id=ii.invoice_id WHERE i.kind='بيع' AND i.status='active' AND i.sale_type='قطاعي' AND substr(i.created_at,1,10)=?", [day]);
+    final grossProfit = (profitRows.first['profit'] as num).toDouble();
     final expenses = await d.rawQuery("SELECT COALESCE(SUM(amount),0) AS total FROM cash_movements WHERE kind='خارج' AND substr(created_at,1,10)=?", [day]);
     final expenseTotal = (expenses.first['total'] as num).toDouble();
-    return {'retail': retail, 'wholesale': wholesale, 'sales': revenue, 'cost': cost, 'gross_profit': revenue - cost, 'expenses': expenseTotal, 'net_profit': revenue - cost - expenseTotal, 'invoice_count': sales.length.toDouble()};
+    return {'retail': retail, 'wholesale': wholesale, 'sales': revenue, 'cost': 0.0, 'gross_profit': grossProfit, 'expenses': expenseTotal, 'net_profit': grossProfit - expenseTotal, 'invoice_count': sales.length.toDouble()};
   }
 
   Future<Map<String, Object?>> inventoryValuation() async {
@@ -624,7 +634,13 @@ class _InvoicePageState extends State<InvoicePage> {
 }
 
 class InventoryPage extends StatefulWidget {const InventoryPage({super.key});@override State<InventoryPage> createState()=>_InventoryPageState();}
-class _InventoryPageState extends State<InventoryPage>{Map<String,Object?>? data;Future<void> load()async{final x=await StoreDb.instance.inventoryValuation();if(mounted)setState(()=>data=x);}@override void initState(){super.initState();load();}@override Widget build(BuildContext context){final rows=(data?['items'] as List<Map<String,Object?>>?)??[];return data==null?const Center(child:CircularProgressIndicator()):Column(children:[Padding(padding:const EdgeInsets.all(12),child:Row(children:[Expanded(child:priceTile('قيمة المخزون بالجملة',money(data!['wholesale'] as double),const Color(0xFF8265C7))),const SizedBox(width:8),Expanded(child:priceTile('قيمة المخزون بالقطاعي',money(data!['retail'] as double),green))])),Expanded(child:rows.isEmpty?const Center(child:Text('لا توجد أصناف')):ListView.builder(itemCount:rows.length,itemBuilder:(context,i){final x=rows[i];final q=x['qty'] as int;return Card(child:ListTile(title:Text(x['name'] as String),subtitle:Text('الكمية: $q'),trailing:Column(mainAxisAlignment:MainAxisAlignment.center,crossAxisAlignment:CrossAxisAlignment.end,children:[Text(money(q*(x['wholesale'] as num).toDouble())),Text(money(q*(x['retail'] as num).toDouble()),style:const TextStyle(color:green))])));} ))]);}}
+class _InventoryPageState extends State<InventoryPage>{
+  Map<String,Object?>? data; final search=TextEditingController();
+  Future<void> load()async{final x=await StoreDb.instance.inventoryValuation();if(mounted)setState(()=>data=x);}
+  @override void initState(){super.initState();load();search.addListener(_changed);}
+  void _changed(){if(mounted)setState((){});}
+  @override void dispose(){search.dispose();super.dispose();}
+  @override Widget build(BuildContext context){final rows=(data?['items'] as List<Map<String,Object?>>?)??[];final q=_normalizeProductSearch(search.text);final filtered=rows.where((x)=>_normalizeProductSearch(x['name'] as String).contains(q)).toList();return data==null?const Center(child:CircularProgressIndicator()):Column(children:[Padding(padding:const EdgeInsets.all(12),child:Column(children:[Row(children:[Expanded(child:priceTile('قيمة المخزون بالجملة',money(data!['wholesale'] as double),const Color(0xFF8265C7))),const SizedBox(width:8),Expanded(child:priceTile('قيمة المخزون بالقطاعي',money(data!['retail'] as double),green))]),const SizedBox(height:10),TextField(controller:search,decoration:InputDecoration(labelText:'ابحث عن صنف في الجرد',prefixIcon:const Icon(Icons.search),suffixIcon:search.text.isEmpty?null:IconButton(onPressed:search.clear,icon:const Icon(Icons.close))))])),Expanded(child:filtered.isEmpty?Center(child:Text(rows.isEmpty?'لا توجد أصناف':'لا توجد نتائج للبحث')):ListView.builder(itemCount:filtered.length,itemBuilder:(context,i){final x=filtered[i];final qty=x['qty'] as int;return Card(child:ListTile(title:Text(x['name'] as String),subtitle:Text('الكمية: $qty'),trailing:Column(mainAxisAlignment:MainAxisAlignment.center,crossAxisAlignment:CrossAxisAlignment.end,children:[Text(money(qty*(x['wholesale'] as num).toDouble())),Text(money(qty*(x['retail'] as num).toDouble()),style:const TextStyle(color:green))])));} ))]);}}
 
 class CashPage extends StatefulWidget {const CashPage({super.key});@override State<CashPage> createState()=>_CashPageState();}
 class _CashPageState extends State<CashPage> {
@@ -760,8 +776,8 @@ class _LogPageState extends State<LogPage> {
         if(!s.hasData)return const SizedBox.shrink();final x=s.data!;
         return Padding(padding:const EdgeInsets.fromLTRB(12,8,12,4),child:Card(child:Padding(padding:const EdgeInsets.all(12),child:Wrap(spacing:14,runSpacing:8,children:[
           const Text('الملخص يحسب فواتير الإصدار الجديد فقط؛ راجع تكلفة الأصناف القديمة قبل الاعتماد على صافي الربح.',style:TextStyle(fontSize:11,color:Colors.blueGrey)),
-          Text('قطاعي: ${money(x['retail']??0)}'),Text('جملة: ${money(x['wholesale']??0)}'),Text('المبيعات: ${money(x['sales']??0)}'),Text('التكلفة: ${money(x['cost']??0)}'),
-          Text('الربح: ${money(x['gross_profit']??0)}'),Text('المصروفات: ${money(x['expenses']??0)}'),Text('الصافي: ${money(x['net_profit']??0)}'),Text('الفواتير: ${(x['invoice_count']??0).toInt()}'),
+          Text('قطاعي: ${money(x['retail']??0)}'),Text('جملة: ${money(x['wholesale']??0)}'),Text('المبيعات: ${money(x['sales']??0)}'),
+          Text('ربح القطاعي: ${money(x['gross_profit']??0)}'),Text('المصروفات: ${money(x['expenses']??0)}'),Text('الصافي: ${money(x['net_profit']??0)}'),Text('الفواتير: ${(x['invoice_count']??0).toInt()}'),
         ]))));
       }),
       Padding(padding:const EdgeInsets.fromLTRB(14,8,14,12),child:Column(children:[
