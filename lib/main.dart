@@ -14,6 +14,7 @@ const supabasePublishableKey = 'sb_publishable_HeVX-_pSfGNrjdjBWSSuCg_Tli0NXpB';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Supabase.initialize(url: supabaseUrl, anonKey: supabasePublishableKey);
+  StoreDb.instance.activeStoreId = await (const FlutterSecureStorage()).read(key:'store_id');
   await StoreDb.instance.init();
   await StoreDb.instance.seedExistingRows();
   SyncCoordinator.instance.start();
@@ -55,6 +56,7 @@ class StoreDb {
   StoreDb._();
   static final instance = StoreDb._();
   Database? db;
+  String? activeStoreId;
 
   Future<void> _createSyncOutbox(DatabaseExecutor executor) async {
     await executor.execute('''
@@ -76,7 +78,7 @@ class StoreDb {
     const specs = <String, List<String>>{
       'products': ['id','name','qty','retail','wholesale','cost_price'],
       'logs': ['id','kind','product','qty','price','old_retail','new_retail','old_wholesale','new_wholesale','total','created_at','invoice_id'],
-      'invoices': ['id','kind','sale_type','customer_name','customer_phone','total','cost_total','created_at','status'],
+      'invoices': ['id','kind','sale_type','customer_name','customer_phone','total','cost_total','created_at','status','invoice_name'],
       'invoice_items': ['id','invoice_id','product_id','product_name','qty','unit_price','unit_cost','unit_wholesale','line_total','old_retail','old_wholesale','new_retail','new_wholesale'],
       'cash_movements': ['id','kind','reason','amount','created_at'],
     };
@@ -149,6 +151,18 @@ class StoreDb {
           'payload': jsonEncode(row),
           'created_at': DateTime.now().toUtc().toIso8601String(),
         }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+    }
+    await d.insert('settings', {'k':'sync_seeded','v':'1'}, conflictAlgorithm:ConflictAlgorithm.replace);
+  }
+
+  Future<void> seedExistingRows() async {
+    final state = await d.query('settings', where:'k=?', whereArgs:['sync_seeded'], limit:1);
+    if (state.isNotEmpty && state.first['v'] == '1') return;
+    for (final table in ['products','invoices','invoice_items','logs','cash_movements']) {
+      final rows = await d.query(table);
+      for (final row in rows) {
+        await d.insert('sync_outbox', {'event_id':_newUuid(),'entity_type':table,'entity_id':row['id'].toString(),'operation':'upsert','payload':jsonEncode(row),'created_at':DateTime.now().toUtc().toIso8601String()}, conflictAlgorithm:ConflictAlgorithm.ignore);
       }
     }
     await d.insert('settings', {'k':'sync_seeded','v':'1'}, conflictAlgorithm:ConflictAlgorithm.replace);
@@ -306,7 +320,18 @@ await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREM
       }
     });
   }
-  Future<String> get databaseFilePath async => p.join(await getDatabasesPath(), 'store_manager_v1.db');
+  Future<String> get databaseFilePath async => p.join(await getDatabasesPath(), activeStoreId == null ? 'store_manager_v1.db' : 'store_manager_' + activeStoreId! + '.db');
+
+  Future<void> switchStore(String storeId, {required bool migrateLocalData}) async {
+    if (activeStoreId == storeId && db != null) return;
+    final oldPath = await databaseFilePath;
+    if (db != null) { await db!.close(); db = null; }
+    activeStoreId = storeId;
+    final newPath = await databaseFilePath;
+    if (migrateLocalData && oldPath != newPath && !await File(newPath).exists() && await File(oldPath).exists()) await File(oldPath).copy(newPath);
+    await init();
+    await seedExistingRows();
+  }
   Database get d => db!;
   Future<List<Map<String,Object?>>> products([String query = '']) async => d.query('products', where: query.trim().isEmpty ? null : 'name LIKE ?', whereArgs: query.trim().isEmpty ? null : ['%${query.trim()}%'], orderBy: 'name COLLATE NOCASE ASC');
   Future<void> addProduct(String name, int qty, double retail, double wholesale, {double costPrice = 0}) async {
