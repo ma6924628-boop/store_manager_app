@@ -33,6 +33,8 @@ jobs:
           sed -i 's/android:theme="@style\/LaunchTheme"/android:theme="@style\/NormalTheme"/' android/app/src/main/AndroidManifest.xml
       - name: Get packages
         run: flutter pub get
+      - name: Generate Algendy Group launcher icon
+        run: dart run flutter_launcher_icons
       - name: Align file_picker Android compile SDK
         run: |
           python3 - <<'PY'
