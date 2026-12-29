@@ -45,6 +45,7 @@ int compareArabicNames(String first, String second) {
   }
   return a.length.compareTo(b.length);
 }
+String _newUuid() { final r=math.Random.secure(); final b=List<int>.generate(16,(_)=>r.nextInt(256)); b[6]=(b[6]&0x0f)|0x40; b[8]=(b[8]&0x3f)|0x80; final h=b.map((x)=>x.toRadixString(16).padLeft(2,'0')).join(); return '${h.substring(0,8)}-${h.substring(8,12)}-${h.substring(12,16)}-${h.substring(16,20)}-${h.substring(20)}'; }
 String money(num n) => '${n.toStringAsFixed(n % 1 == 0 ? 0 : 2)} ج.م';
 String dateTime(String s) { try { return DateFormat('dd/MM/yyyy - hh:mm a', 'ar').format(DateTime.parse(s)); } catch (_) { return s; } }
 
@@ -130,6 +131,119 @@ class StoreDb {
       'UPDATE sync_outbox SET attempts = attempts + 1, last_error = ? WHERE event_id = ? AND sent_at IS NULL',
       [safeMessage, eventId],
     );
+  }
+
+  Future<void> seedExistingRows() async {
+    final state = await d.query('settings', where:'k=?', whereArgs:['sync_seeded'], limit:1);
+    if (state.isNotEmpty && state.first['v'] == '1') return;
+    for (final table in ['products','invoices','invoice_items','logs','cash_movements']) {
+      final rows = await d.query(table);
+      for (final row in rows) {
+        await d.insert('sync_outbox', {
+          'event_id': _newUuid(),
+          'entity_type': table,
+          'entity_id': row['id'].toString(),
+          'operation': 'upsert',
+          'payload': jsonEncode(row),
+          'created_at': DateTime.now().toUtc().toIso8601String(),
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+    }
+    await d.insert('settings', {'k':'sync_seeded','v':'1'}, conflictAlgorithm:ConflictAlgorithm.replace);
+  }
+
+  Future<void> applyRemoteSyncEvent(Map<String,Object?> event) async {
+    final table = event['entity_type']?.toString() ?? '';
+    final source = event['device_id']?.toString() ?? '';
+    final remoteId = event['entity_id']?.toString() ?? '';
+    final operation = event['operation']?.toString() ?? '';
+    final payload = Map<String,Object?>.from(event['payload'] as Map? ?? {});
+    if (source.isEmpty || remoteId.isEmpty || !['products','invoices','invoice_items','logs','cash_movements'].contains(table)) return;
+    await d.transaction((txn) async {
+      await txn.update('settings', {'v':'1'}, where:'k=?', whereArgs:['sync_apply']);
+      final maps = await txn.query('sync_id_map', where:'source_device_id=? AND entity_type=? AND remote_id=?', whereArgs:[source,table,remoteId], limit:1);
+      final existingId = maps.isEmpty ? null : maps.first['local_id'] as int;
+      if (operation == 'delete') {
+        if (existingId != null) {
+          if (table == 'invoices') {
+            await txn.delete('invoice_items', where:'invoice_id=?', whereArgs:[existingId]);
+            await txn.delete('logs', where:'invoice_id=?', whereArgs:[existingId]);
+          }
+          await txn.delete(table, where:'id=?', whereArgs:[existingId]);
+          await txn.delete('sync_id_map', where:'source_device_id=? AND entity_type=? AND remote_id=?', whereArgs:[source,table,remoteId]);
+        }
+        await txn.update('settings', {'v':'0'}, where:'k=?', whereArgs:['sync_apply']);
+        return;
+      }
+      int? localId = existingId;
+      if (table == 'products') {
+        final name = payload['name']?.toString() ?? '';
+        if (localId == null && name.isNotEmpty) {
+          final sameName = await txn.query('products', columns:['id'], where:'name=? COLLATE NOCASE', whereArgs:[name], limit:1);
+          if (sameName.isNotEmpty) localId = sameName.first['id'] as int;
+        }
+        final values = <String,Object?>{
+          'name':name,'qty':payload['qty'] ?? 0,'retail':payload['retail'] ?? 0,
+          'wholesale':payload['wholesale'] ?? 0,'cost_price':payload['cost_price'] ?? 0,
+        };
+        if (localId == null) localId = await txn.insert('products', values);
+        else await txn.update('products', values, where:'id=?', whereArgs:[localId]);
+      } else if (table == 'invoices') {
+        final values = <String,Object?>{
+          'kind':payload['kind'] ?? 'بيع','sale_type':payload['sale_type'],
+          'customer_name':payload['customer_name'] ?? '', 'customer_phone':payload['customer_phone'] ?? '',
+          'total':payload['total'] ?? 0,'cost_total':payload['cost_total'] ?? 0,
+          'created_at':payload['created_at'] ?? DateTime.now().toIso8601String(),
+          'status':payload['status'] ?? 'active','invoice_name':payload['invoice_name'] ?? '',
+        };
+        if (localId == null) localId = await txn.insert('invoices', values);
+        else await txn.update('invoices', values, where:'id=?', whereArgs:[localId]);
+      } else if (table == 'invoice_items') {
+        final invoiceRemote = payload['invoice_id']?.toString() ?? '';
+        final productRemote = payload['product_id']?.toString() ?? '';
+        final invoiceMap = await txn.query('sync_id_map', where:'source_device_id=? AND entity_type=? AND remote_id=?', whereArgs:[source,'invoices',invoiceRemote], limit:1);
+        final productMap = await txn.query('sync_id_map', where:'source_device_id=? AND entity_type=? AND remote_id=?', whereArgs:[source,'products',productRemote], limit:1);
+        if (invoiceMap.isEmpty || productMap.isEmpty) throw Exception('تعذر ربط صنف بفاتورته أثناء المزامنة');
+        final values = <String,Object?>{
+          'invoice_id':invoiceMap.first['local_id'],'product_id':productMap.first['local_id'],
+          'product_name':payload['product_name'] ?? '', 'qty':payload['qty'] ?? 0,
+          'unit_price':payload['unit_price'] ?? 0,'unit_cost':payload['unit_cost'] ?? 0,
+          'unit_wholesale':payload['unit_wholesale'] ?? 0,'line_total':payload['line_total'] ?? 0,
+          'old_retail':payload['old_retail'],'old_wholesale':payload['old_wholesale'],
+          'new_retail':payload['new_retail'],'new_wholesale':payload['new_wholesale'],
+        };
+        if (localId == null) localId = await txn.insert('invoice_items', values);
+        else await txn.update('invoice_items', values, where:'id=?', whereArgs:[localId]);
+      } else if (table == 'logs') {
+        int? invoiceLocal;
+        final invoiceRemote = payload['invoice_id']?.toString() ?? '';
+        if (invoiceRemote.isNotEmpty && invoiceRemote != 'null') {
+          final invoiceMap = await txn.query('sync_id_map', where:'source_device_id=? AND entity_type=? AND remote_id=?', whereArgs:[source,'invoices',invoiceRemote], limit:1);
+          if (invoiceMap.isNotEmpty) invoiceLocal = invoiceMap.first['local_id'] as int;
+        }
+        final values = <String,Object?>{
+          'kind':payload['kind'] ?? '', 'product':payload['product'] ?? '',
+          'qty':payload['qty'] ?? 0,'price':payload['price'] ?? 0,
+          'old_retail':payload['old_retail'],'new_retail':payload['new_retail'],
+          'old_wholesale':payload['old_wholesale'],'new_wholesale':payload['new_wholesale'],
+          'total':payload['total'] ?? 0,'created_at':payload['created_at'] ?? DateTime.now().toIso8601String(),
+          'invoice_id':invoiceLocal,
+        };
+        if (localId == null) localId = await txn.insert('logs', values);
+        else await txn.update('logs', values, where:'id=?', whereArgs:[localId]);
+      } else if (table == 'cash_movements') {
+        final values = <String,Object?>{
+          'kind':payload['kind'] ?? 'داخل','reason':payload['reason'] ?? '',
+          'amount':payload['amount'] ?? 0,'created_at':payload['created_at'] ?? DateTime.now().toIso8601String(),
+        };
+        if (localId == null) localId = await txn.insert('cash_movements', values);
+        else await txn.update('cash_movements', values, where:'id=?', whereArgs:[localId]);
+      }
+      if (localId != null) {
+        await txn.insert('sync_id_map', {'source_device_id':source,'entity_type':table,'remote_id':remoteId,'local_id':localId}, conflictAlgorithm:ConflictAlgorithm.replace);
+      }
+      await txn.update('settings', {'v':'0'}, where:'k=?', whereArgs:['sync_apply']);
+    });
   }
 
   Future<void> init() async {
