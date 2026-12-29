@@ -249,6 +249,7 @@ await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREM
         await t.insert('logs', {'kind': 'بيع', 'product': product['name'], 'qty': qty, 'price': row['unit_price'], 'total': row['line_total'], 'created_at': now, 'invoice_id': invoiceId});
       }
       await t.update('invoices', {'sale_type': saleType, 'customer_name': customerName.trim(), 'customer_phone': customerPhone.trim(), 'invoice_name': invoiceName.trim(), 'total': total, 'cost_total': costTotal}, where: 'id=?', whereArgs: [invoiceId]);
+      await t.update('cash_movements', {'amount': total}, where: "kind='داخل' AND reason=?", whereArgs: ['مبيعات فاتورة رقم $invoiceId']);
     });
   }
 
