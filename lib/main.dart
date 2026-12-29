@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -219,9 +222,16 @@ class StoreDb {
         final productRemote = payload['product_id']?.toString() ?? '';
         final invoiceMap = await txn.query('sync_id_map', where:'source_device_id=? AND entity_type=? AND remote_id=?', whereArgs:[source,'invoices',invoiceRemote], limit:1);
         final productMap = await txn.query('sync_id_map', where:'source_device_id=? AND entity_type=? AND remote_id=?', whereArgs:[source,'products',productRemote], limit:1);
-        if (invoiceMap.isEmpty || productMap.isEmpty) throw Exception('تعذر ربط صنف بفاتورته أثناء المزامنة');
+        if (invoiceMap.isEmpty) throw Exception('تعذر ربط الفاتورة أثناء المزامنة');
+        int? productLocalId = productMap.isEmpty ? null : productMap.first['local_id'] as int;
+        if (productLocalId == null) {
+          final sameProduct = await txn.query('products',columns:['id'],where:'name=? COLLATE NOCASE',whereArgs:[payload['product_name']],limit:1);
+          if (sameProduct.isEmpty) throw Exception('الصنف غير موجود على الجهاز أثناء المزامنة');
+          productLocalId = sameProduct.first['id'] as int;
+          await txn.insert('sync_id_map',{'source_device_id':source,'entity_type':'products','remote_id':productRemote,'local_id':productLocalId},conflictAlgorithm:ConflictAlgorithm.replace);
+        }
         final values = <String,Object?>{
-          'invoice_id':invoiceMap.first['local_id'],'product_id':productMap.first['local_id'],
+          'invoice_id':invoiceMap.first['local_id'],'product_id':productLocalId,
           'product_name':payload['product_name'] ?? '', 'qty':payload['qty'] ?? 0,
           'unit_price':payload['unit_price'] ?? 0,'unit_cost':payload['unit_cost'] ?? 0,
           'unit_wholesale':payload['unit_wholesale'] ?? 0,'line_total':payload['line_total'] ?? 0,
@@ -685,7 +695,8 @@ class SyncCoordinator with WidgetsBindingObserver {
 }
 
 Future<void> _switchStoreDb(String id, bool migrateLocalData) async {
-  await StoreDb.instance.switchStore(id, migrateLocalData:migrateLocalData);
+  final keepExistingLocalData = migrateLocalData && StoreDb.instance.activeStoreId == null;
+  await StoreDb.instance.switchStore(id, migrateLocalData:keepExistingLocalData);
   await SyncCoordinator.instance.syncNow();
 }
 
