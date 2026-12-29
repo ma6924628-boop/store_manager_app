@@ -18,5 +18,13 @@ dependencies:
   flutter_secure_storage: ^9.2.4
 dev_dependencies:
   flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
 flutter:
   uses-material-design: true
+
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: assets/icon/algendy_launcher.jpg
+  adaptive_icon_background: '#101010'
+  adaptive_icon_foreground: assets/icon/algendy_launcher.jpg
