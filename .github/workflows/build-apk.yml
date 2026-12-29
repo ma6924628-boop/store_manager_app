@@ -56,7 +56,7 @@ jobs:
               activity_end = source.find('</activity>')
               if activity_end < 0:
                   raise SystemExit('Android manifest has no activity element for deep links')
-              source = source[:activity_end] + deep_link + '\\n        ' + source[activity_end:]
+              source = source[:activity_end] + deep_link + '\n        ' + source[activity_end:]
               manifest.write_text(source)
           print('Verified Algendy Group email-confirmation deep link')
           PY
