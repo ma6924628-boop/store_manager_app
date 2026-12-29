@@ -31,6 +31,19 @@ jobs:
           sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 36/' android/app/build.gradle.kts
           sed -i 's/android:label="store_manager_app"/android:label="Algendy Group"/' android/app/src/main/AndroidManifest.xml
           sed -i 's/android:theme="@style\/LaunchTheme"/android:theme="@style\/NormalTheme"/' android/app/src/main/AndroidManifest.xml
+          python3 - <<'PY'
+          from pathlib import Path
+          manifest = Path('android/app/src/main/AndroidManifest.xml')
+          source = manifest.read_text()
+          permission = '<uses-permission android:name="android.permission.INTERNET" />'
+          if permission not in source:
+              marker = '<application'
+              if marker not in source:
+                  raise SystemExit('Android manifest has no application element')
+              source = source.replace(marker, permission + '\n    ' + marker, 1)
+              manifest.write_text(source)
+          print('Verified INTERNET permission in the release Android manifest')
+          PY
       - name: Get packages
         run: flutter pub get
       - name: Generate Algendy Group launcher icon
