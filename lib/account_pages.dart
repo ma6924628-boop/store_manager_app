@@ -52,7 +52,7 @@ class _AccountWelcomePageState extends State<AccountWelcomePage> {
         } else if (mounted) Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => CreateStorePage(home: widget.home, onStoreReady: widget.onStoreReady)));
       } else {
         await auth.signInWithPassword(email: email.text.trim(), password: password.text);
-        if (mounted) Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => CreateStorePage(home: widget.home)));
+        if (mounted) Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => CreateStorePage(home: widget.home, onStoreReady: widget.onStoreReady)));
       }
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر إتمام العملية: ' + e.toString())));
@@ -94,7 +94,6 @@ class _CreateStorePageState extends State<CreateStorePage> {
       await _vault.write(key:'store_id', value:data['store_id'].toString());
       await _vault.write(key:'device_token', value:data['device_token'].toString());
       await _vault.write(key:'device_id', value:data['device_id'].toString());
-      await _vault.write(key:'device_id', value:data['device_id'].toString());
       await _vault.write(key:'store_role', value:'owner');
       await widget.onStoreReady(data['store_id'].toString(), true);
       if (mounted) Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => AccountGate(home: widget.home, onStoreReady: widget.onStoreReady)), (_) => false);
@@ -128,9 +127,10 @@ class _WorkerJoinPageState extends State<WorkerJoinPage> {
       final data = Map<String, dynamic>.from(response.data as Map);
       await _vault.write(key:'store_id', value:data['store_id'].toString());
       await _vault.write(key:'device_token', value:data['device_token'].toString());
+      await _vault.write(key:'device_id', value:data['device_id'].toString());
       await _vault.write(key:'store_role', value:'worker');
       await widget.onStoreReady(data['store_id'].toString(), false);
-      if (mounted) Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => AccountGate(home: widget.home)), (_) => false);
+      if (mounted) Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => AccountGate(home: widget.home, onStoreReady: widget.onStoreReady)), (_) => false);
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر الانضمام: ' + e.toString())));
     } finally { if (mounted) setState(() => busy = false); }
