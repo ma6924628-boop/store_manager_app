@@ -6,6 +6,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart' as p;
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'account_pages.dart';
 
 const supabaseUrl = 'https://ivojohpkneiovbwqzjkv.supabase.co';
@@ -563,6 +564,8 @@ Future<void> saleDialog(BuildContext context,Map<String,Object?> product,VoidCal
 Future<void> purchaseDialog(BuildContext context,Map<String,Object?> product,VoidCallback refresh) async {if(!await requirePurchaseAccess(context))return;final q=TextEditingController(text:'1');final r=TextEditingController(text:product['retail'].toString());final w=TextEditingController(text:product['wholesale'].toString());final form=GlobalKey<FormState>();final values=await showDialog<List<double>>(context:context,builder:(ctx)=>AlertDialog(title:Text('شراء ${product['name']}'),content:Form(key:form,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[Text('الكمية الحالية: ${product['qty']}',style:const TextStyle(color:Colors.blueGrey)),field(q,'الكمية المشتراة',numeric:true),field(r,'سعر القطاعي الجديد',numeric:true),field(w,'سعر الجملة الجديد',numeric:true)]))),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('إلغاء')),FilledButton(onPressed:(){if(form.currentState!.validate()&&int.parse(q.text)>0)Navigator.pop(ctx,[int.parse(q.text).toDouble(),double.parse(r.text),double.parse(w.text)]);},child:const Text('حفظ الشراء'))]));if(values==null)return;try{await StoreDb.instance.purchase(product,values[0].toInt(),values[1],values[2]);refresh();if(context.mounted)snack(context,'تم تسجيل الشراء وتحديث المخزون');}catch(e){if(context.mounted)snack(context,'حصل خطأ أثناء الحفظ');}}
 
 Future<bool> requirePurchaseAccess(BuildContext context) async {
+  final role = await const FlutterSecureStorage().read(key: 'store_role');
+  if (role == 'worker') { if (context.mounted) snack(context, 'الصلاحية دي متاحة لمدير المحل فقط'); return false; }
   final saved = await StoreDb.instance.pin();
   if (saved.isEmpty) {
     final next = TextEditingController();
