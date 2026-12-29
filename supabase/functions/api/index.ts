@@ -34,13 +34,6 @@ Deno.serve(async req => {
       if(ownerError) throw ownerError;
       return json({store_id:store.id,store_name:store.name,device_id:device.id,device_token:token});
     }
-    if(action==='bootstrap_store') {
-      const supplied=req.headers.get('x-owner-bootstrap-secret')??''; const expected=Deno.env.get('OWNER_BOOTSTRAP_SECRET')??'';
-      if(!expected || supplied!==expected) return json({error:'not_authorized'},401);
-      const {data:store,error:se}=await supabase.from('stores').insert({name:String(body.store_name||'Algendy Group')}).select('id').single(); if(se) throw se;
-      const token=randomToken(); const {data:device,error:de}=await supabase.from('store_devices').insert({store_id:store.id,device_name:String(body.device_name||'جهاز صاحب المحل'),role:'owner',credential_hash:await sha(token)}).select('id').single(); if(de) throw de;
-      return json({store_id:store.id,device_id:device.id,device_token:token});
-    }
     if(action==='pair_device') {
       const storeId=String(body.store_id??''); const code=String(body.join_code??'').replace(/\s/g,'').toUpperCase(); if(!storeId || code.length<6) return json({error:'invalid_request'},400);
       const token=randomToken(); const {data,error}=await supabase.rpc('consume_store_join_code',{p_store_id:storeId,p_code_hash:await sha(code),p_device_name:String(body.device_name||'جهاز عامل'),p_credential_hash:await sha(token)});
