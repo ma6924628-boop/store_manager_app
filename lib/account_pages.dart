@@ -22,13 +22,14 @@ class _AccountGateState extends State<AccountGate> {
   @override Widget build(BuildContext context) {
     if (loading) return const Scaffold(body: Center(child: CircularProgressIndicator()));
     if (joined) return widget.home;
-    if (Supabase.instance.client.auth.currentSession != null) return const CreateStorePage();
-    return const AccountWelcomePage();
+    if (Supabase.instance.client.auth.currentSession != null) return CreateStorePage(home: widget.home);
+    return AccountWelcomePage(home: widget.home);
   }
 }
 
 class AccountWelcomePage extends StatefulWidget {
-  const AccountWelcomePage({super.key});
+  final Widget home;
+  const AccountWelcomePage({super.key, required this.home});
   @override State<AccountWelcomePage> createState() => _AccountWelcomePageState();
 }
 class _AccountWelcomePageState extends State<AccountWelcomePage> {
@@ -45,10 +46,10 @@ class _AccountWelcomePageState extends State<AccountWelcomePage> {
         final result = await auth.signUp(email: email.text.trim(), password: password.text);
         if (result.session == null) {
           if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم إنشاء الحساب. أكد البريد الإلكتروني ثم سجل الدخول.')));
-        } else if (mounted) Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const CreateStorePage()));
+        } else if (mounted) Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => CreateStorePage(home: widget.home)));
       } else {
         await auth.signInWithPassword(email: email.text.trim(), password: password.text);
-        if (mounted) Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const CreateStorePage()));
+        if (mounted) Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => CreateStorePage(home: widget.home)));
       }
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر إتمام العملية: ' + e.toString())));
@@ -66,12 +67,13 @@ class _AccountWelcomePageState extends State<AccountWelcomePage> {
     SizedBox(width: double.infinity, child: FilledButton(onPressed: busy ? null : submit, child: busy ? const CircularProgressIndicator() : Text(register ? 'إنشاء الحساب' : 'دخول'))),
     TextButton(onPressed: busy ? null : () => setState(() => register = !register), child: Text(register ? 'لديك حساب؟ سجل الدخول' : 'تسجيل مدير جديد')),
     const Divider(height: 28),
-    OutlinedButton.icon(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const WorkerJoinPage())), icon: const Icon(Icons.group_add), label: const Text('الانضمام إلى محل بكود العامل'))
+    OutlinedButton.icon(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => WorkerJoinPage(home: widget.home))), icon: const Icon(Icons.group_add), label: const Text('الانضمام إلى محل بكود العامل'))
   ])))));
 }
 
 class CreateStorePage extends StatefulWidget {
-  const CreateStorePage({super.key});
+  final Widget home;
+  const CreateStorePage({super.key, required this.home});
   @override State<CreateStorePage> createState() => _CreateStorePageState();
 }
 class _CreateStorePageState extends State<CreateStorePage> {
@@ -88,7 +90,7 @@ class _CreateStorePageState extends State<CreateStorePage> {
       await _vault.write(key:'store_id', value:data['store_id'].toString());
       await _vault.write(key:'device_token', value:data['device_token'].toString());
       await _vault.write(key:'store_role', value:'owner');
-      if (mounted) Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => const _ReturnToHome()), (_) => false);
+      if (mounted) Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => AccountGate(home: widget.home)), (_) => false);
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر إنشاء المحل: ' + e.toString())));
     } finally { if (mounted) setState(() => busy = false); }
@@ -99,13 +101,10 @@ class _CreateStorePageState extends State<CreateStorePage> {
     const SizedBox(height: 14), SizedBox(width: double.infinity, child: FilledButton(onPressed: busy ? null : create, child: busy ? const CircularProgressIndicator() : const Text('إنشاء المحل')))
   ])));
 }
-class _ReturnToHome extends StatelessWidget {
-  const _ReturnToHome();
-  @override Widget build(BuildContext context) => const Scaffold(body: Center(child: Text('تم إنشاء المحل. أغلق التطبيق وافتحه مرة أخرى للدخول.')));
-}
 
 class WorkerJoinPage extends StatefulWidget {
-  const WorkerJoinPage({super.key});
+  final Widget home;
+  const WorkerJoinPage({super.key, required this.home});
   @override State<WorkerJoinPage> createState() => _WorkerJoinPageState();
 }
 class _WorkerJoinPageState extends State<WorkerJoinPage> {
@@ -122,7 +121,7 @@ class _WorkerJoinPageState extends State<WorkerJoinPage> {
       await _vault.write(key:'store_id', value:data['store_id'].toString());
       await _vault.write(key:'device_token', value:data['device_token'].toString());
       await _vault.write(key:'store_role', value:'worker');
-      if (mounted) Navigator.pop(context, true);
+      if (mounted) Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => AccountGate(home: widget.home)), (_) => false);
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر الانضمام: ' + e.toString())));
     } finally { if (mounted) setState(() => busy = false); }
