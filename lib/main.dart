@@ -80,7 +80,8 @@ class StoreDb {
     String eventId() => "lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))),2) || '-' || substr('89ab', abs(random()) % 4 + 1, 1) || substr(lower(hex(randomblob(2))),2) || '-' || lower(hex(randomblob(6)))";
     for (final entry in specs.entries) {
       final table = entry.key, columns = entry.value;
-      final newJson = columns.map((c) => "'$c', NEW.$c").join(', ') + (table == 'products' ? ", 'previous_qty', OLD.qty" : '');
+      final newJson = columns.map((c) => "'$c', NEW.$c").join(', ');
+      final updateJson = newJson + (table == 'products' ? ", 'previous_qty', OLD.qty" : '');
       final oldJson = columns.map((c) => "'$c', OLD.$c").join(', ');
       final idColumn = columns.first;
       await executor.execute('DROP TRIGGER IF EXISTS sync_${table}_insert');
@@ -95,7 +96,7 @@ class StoreDb {
       await executor.execute('''
         CREATE TRIGGER sync_${table}_update AFTER UPDATE ON $table WHEN COALESCE((SELECT v FROM settings WHERE k='sync_apply'),'0') <> '1' BEGIN
           INSERT INTO sync_outbox(event_id,entity_type,entity_id,operation,payload,created_at)
-          VALUES (${eventId()},'$table',CAST(NEW.$idColumn AS TEXT),'upsert',json_object($newJson),strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+          VALUES (${eventId()},'$table',CAST(NEW.$idColumn AS TEXT),'upsert',json_object($updateJson),strftime('%Y-%m-%dT%H:%M:%fZ','now'));
         END
       ''');
       await executor.execute('''
