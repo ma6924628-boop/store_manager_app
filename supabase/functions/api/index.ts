@@ -22,7 +22,14 @@ Deno.serve(async req => {
       const {data:owned,error:ownedError}=await supabase.from('store_owners').select('store_id,stores(id,name)').eq('user_id',user.id).maybeSingle();
       if(ownedError) throw ownedError;
       if(action==='get_my_store') return json({store:owned??null});
-      if(owned) return json({error:'store_already_exists',store:owned},409);
+      if(owned) {
+        const {data:existingStore,error:existingError}=await supabase.from('stores').select('id,name').eq('id',owned.store_id).single();
+        if(existingError) throw existingError;
+        const token=randomToken();
+        const {data:device,error:deviceError}=await supabase.from('store_devices').insert({store_id:owned.store_id,device_name:String(body.device_name||'جهاز المدير').slice(0,80),role:'owner',credential_hash:await sha(token)}).select('id').single();
+        if(deviceError) throw deviceError;
+        return json({store_id:owned.store_id,store_name:existingStore.name,device_id:device.id,device_token:token});
+      }
       const storeName=String(body.store_name??'').trim().slice(0,100);
       if(storeName.length<2) return json({error:'store_name_required'},400);
       const {data:store,error:storeError}=await supabase.from('stores').insert({name:storeName}).select('id,name').single();
