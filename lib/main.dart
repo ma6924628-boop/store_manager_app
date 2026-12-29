@@ -14,9 +14,28 @@ import 'account_pages.dart';
 
 const supabaseUrl = 'https://ivojohpkneiovbwqzjkv.supabase.co';
 const supabasePublishableKey = 'sb_publishable_HeVX-_pSfGNrjdjBWSSuCg_Tli0NXpB';
+
+Uri _validatedSupabaseEndpoint() {
+  // Fail early if a future edit accidentally introduces whitespace or a malformed host.
+  if (supabaseUrl.trim() != supabaseUrl || RegExp(r'\\s').hasMatch(supabaseUrl)) {
+    throw StateError('Supabase URL contains whitespace');
+  }
+  final endpoint = Uri.parse(supabaseUrl);
+  if (endpoint.scheme != 'https' ||
+      endpoint.host != 'ivojohpkneiovbwqzjkv.supabase.co' ||
+      endpoint.hasPort ||
+      endpoint.path.isNotEmpty) {
+    throw StateError('Supabase URL is not the expected project endpoint');
+  }
+  return endpoint;
+}
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Supabase.initialize(url: supabaseUrl, anonKey: supabasePublishableKey);
+  final endpoint = _validatedSupabaseEndpoint();
+  // Safe diagnostic: host only; never print the API key.
+  debugPrint('Algendy Group Supabase host: ${endpoint.host}');
+  await Supabase.initialize(url: endpoint.toString(), anonKey: supabasePublishableKey);
   StoreDb.instance.activeStoreId = await (const FlutterSecureStorage()).read(key:'store_id');
   await StoreDb.instance.init();
   await StoreDb.instance.seedExistingRows();
