@@ -13,6 +13,27 @@ Deno.serve(async req => {
   if(req.method!=='POST') return json({error:'method_not_allowed'},405);
   try {
     const body=await req.json(); const action=String(body.action??'');
+    if(action==='create_store' || action==='get_my_store') {
+      const bearer=req.headers.get('authorization')??'';
+      const jwt=bearer.replace(/^Bearer\\s+/i,'');
+      if(!jwt) return json({error:'authentication_required'},401);
+      const {data:{user},error:authError}=await supabase.auth.getUser(jwt);
+      if(authError || !user) return json({error:'invalid_session'},401);
+      const {data:owned,error:ownedError}=await supabase.from('store_owners').select('store_id,stores(id,name)').eq('user_id',user.id).maybeSingle();
+      if(ownedError) throw ownedError;
+      if(action==='get_my_store') return json({store:owned??null});
+      if(owned) return json({error:'store_already_exists',store:owned},409);
+      const storeName=String(body.store_name??'').trim().slice(0,100);
+      if(storeName.length<2) return json({error:'store_name_required'},400);
+      const {data:store,error:storeError}=await supabase.from('stores').insert({name:storeName}).select('id,name').single();
+      if(storeError) throw storeError;
+      const token=randomToken();
+      const {data:device,error:deviceError}=await supabase.from('store_devices').insert({store_id:store.id,device_name:String(body.device_name||'جهاز المدير').slice(0,80),role:'owner',credential_hash:await sha(token)}).select('id').single();
+      if(deviceError) throw deviceError;
+      const {error:ownerError}=await supabase.from('store_owners').insert({user_id:user.id,store_id:store.id});
+      if(ownerError) throw ownerError;
+      return json({store_id:store.id,store_name:store.name,device_id:device.id,device_token:token});
+    }
     if(action==='bootstrap_store') {
       const supplied=req.headers.get('x-owner-bootstrap-secret')??''; const expected=Deno.env.get('OWNER_BOOTSTRAP_SECRET')??'';
       if(!expected || supplied!==expected) return json({error:'not_authorized'},401);
