@@ -7,7 +7,8 @@ const _vault = FlutterSecureStorage();
 
 class AccountGate extends StatefulWidget {
   final Widget home;
-  const AccountGate({super.key, required this.home});
+  final Future<void> Function(String, bool) onStoreReady;
+  const AccountGate({super.key, required this.home, required this.onStoreReady});
   @override State<AccountGate> createState() => _AccountGateState();
 }
 class _AccountGateState extends State<AccountGate> {
@@ -17,19 +18,21 @@ class _AccountGateState extends State<AccountGate> {
   Future<void> check() async {
     final token = await _vault.read(key: 'device_token');
     final store = await _vault.read(key: 'store_id');
+    if (token != null && token.isNotEmpty && store != null && store.isNotEmpty) await widget.onStoreReady(store, false);
     if (mounted) setState(() { joined = token != null && token.isNotEmpty && store != null && store.isNotEmpty; loading = false; });
   }
   @override Widget build(BuildContext context) {
     if (loading) return const Scaffold(body: Center(child: CircularProgressIndicator()));
     if (joined) return widget.home;
-    if (Supabase.instance.client.auth.currentSession != null) return CreateStorePage(home: widget.home);
-    return AccountWelcomePage(home: widget.home);
+    if (Supabase.instance.client.auth.currentSession != null) return CreateStorePage(home: widget.home, onStoreReady: widget.onStoreReady);
+    return AccountWelcomePage(home: widget.home, onStoreReady: widget.onStoreReady);
   }
 }
 
 class AccountWelcomePage extends StatefulWidget {
   final Widget home;
-  const AccountWelcomePage({super.key, required this.home});
+  final Future<void> Function(String, bool) onStoreReady;
+  const AccountWelcomePage({super.key, required this.home, required this.onStoreReady});
   @override State<AccountWelcomePage> createState() => _AccountWelcomePageState();
 }
 class _AccountWelcomePageState extends State<AccountWelcomePage> {
@@ -46,7 +49,7 @@ class _AccountWelcomePageState extends State<AccountWelcomePage> {
         final result = await auth.signUp(email: email.text.trim(), password: password.text);
         if (result.session == null) {
           if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم إنشاء الحساب. أكد البريد الإلكتروني ثم سجل الدخول.')));
-        } else if (mounted) Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => CreateStorePage(home: widget.home)));
+        } else if (mounted) Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => CreateStorePage(home: widget.home, onStoreReady: widget.onStoreReady)));
       } else {
         await auth.signInWithPassword(email: email.text.trim(), password: password.text);
         if (mounted) Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => CreateStorePage(home: widget.home)));
@@ -67,13 +70,14 @@ class _AccountWelcomePageState extends State<AccountWelcomePage> {
     SizedBox(width: double.infinity, child: FilledButton(onPressed: busy ? null : submit, child: busy ? const CircularProgressIndicator() : Text(register ? 'إنشاء الحساب' : 'دخول'))),
     TextButton(onPressed: busy ? null : () => setState(() => register = !register), child: Text(register ? 'لديك حساب؟ سجل الدخول' : 'تسجيل مدير جديد')),
     const Divider(height: 28),
-    OutlinedButton.icon(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => WorkerJoinPage(home: widget.home))), icon: const Icon(Icons.group_add), label: const Text('الانضمام إلى محل بكود العامل'))
+    OutlinedButton.icon(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => WorkerJoinPage(home: widget.home, onStoreReady: widget.onStoreReady))), icon: const Icon(Icons.group_add), label: const Text('الانضمام إلى محل بكود العامل'))
   ])))));
 }
 
 class CreateStorePage extends StatefulWidget {
   final Widget home;
-  const CreateStorePage({super.key, required this.home});
+  final Future<void> Function(String, bool) onStoreReady;
+  const CreateStorePage({super.key, required this.home, required this.onStoreReady});
   @override State<CreateStorePage> createState() => _CreateStorePageState();
 }
 class _CreateStorePageState extends State<CreateStorePage> {
@@ -89,8 +93,11 @@ class _CreateStorePageState extends State<CreateStorePage> {
       final data = Map<String, dynamic>.from(response.data as Map);
       await _vault.write(key:'store_id', value:data['store_id'].toString());
       await _vault.write(key:'device_token', value:data['device_token'].toString());
+      await _vault.write(key:'device_id', value:data['device_id'].toString());
+      await _vault.write(key:'device_id', value:data['device_id'].toString());
       await _vault.write(key:'store_role', value:'owner');
-      if (mounted) Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => AccountGate(home: widget.home)), (_) => false);
+      await widget.onStoreReady(data['store_id'].toString(), true);
+      if (mounted) Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => AccountGate(home: widget.home, onStoreReady: widget.onStoreReady)), (_) => false);
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر إنشاء المحل: ' + e.toString())));
     } finally { if (mounted) setState(() => busy = false); }
@@ -104,7 +111,8 @@ class _CreateStorePageState extends State<CreateStorePage> {
 
 class WorkerJoinPage extends StatefulWidget {
   final Widget home;
-  const WorkerJoinPage({super.key, required this.home});
+  final Future<void> Function(String, bool) onStoreReady;
+  const WorkerJoinPage({super.key, required this.home, required this.onStoreReady});
   @override State<WorkerJoinPage> createState() => _WorkerJoinPageState();
 }
 class _WorkerJoinPageState extends State<WorkerJoinPage> {
@@ -121,6 +129,7 @@ class _WorkerJoinPageState extends State<WorkerJoinPage> {
       await _vault.write(key:'store_id', value:data['store_id'].toString());
       await _vault.write(key:'device_token', value:data['device_token'].toString());
       await _vault.write(key:'store_role', value:'worker');
+      await widget.onStoreReady(data['store_id'].toString(), false);
       if (mounted) Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => AccountGate(home: widget.home)), (_) => false);
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر الانضمام: ' + e.toString())));
