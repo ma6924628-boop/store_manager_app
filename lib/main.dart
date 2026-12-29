@@ -159,9 +159,123 @@ class StoreDb {
     await d.insert('settings', {'k':'sync_seeded','v':'1'}, conflictAlgorithm:ConflictAlgorithm.replace);
   }
 
+  Future<void> applyRemoteSyncEvent(Map<String,Object?> event) async {
+    final table = event['entity_type']?.toString() ?? '';
+    final source = event['device_id']?.toString() ?? '';
+    final remoteId = event['entity_id']?.toString() ?? '';
+    final operation = event['operation']?.toString() ?? '';
+    final payload = Map<String,Object?>.from(event['payload'] as Map? ?? const {});
+    const allowed = {'products','invoices','invoice_items','logs','cash_movements'};
+    if (!allowed.contains(table) || source.isEmpty || remoteId.isEmpty) return;
+
+    await d.transaction((txn) async {
+      await txn.update('settings', {'v':'1'}, where:'k=?', whereArgs:['sync_apply']);
+      final mapped = await txn.query('sync_id_map',
+        where:'source_device_id=? AND entity_type=? AND remote_id=?',
+        whereArgs:[source,table,remoteId], limit:1);
+      int? localId = mapped.isEmpty ? null : mapped.first['local_id'] as int?;
+
+      if (operation == 'delete') {
+        if (localId != null) {
+          if (table == 'invoices') {
+            await txn.delete('invoice_items',where:'invoice_id=?',whereArgs:[localId]);
+            await txn.delete('logs',where:'invoice_id=?',whereArgs:[localId]);
+            await txn.delete('cash_movements',where:'reason=?',whereArgs:['مبيعات فاتورة رقم $localId']);
+          }
+          await txn.delete(table,where:'id=?',whereArgs:[localId]);
+          await txn.delete('sync_id_map',where:'source_device_id=? AND entity_type=? AND remote_id=?',whereArgs:[source,table,remoteId]);
+        }
+        await txn.update('settings', {'v':'0'}, where:'k=?', whereArgs:['sync_apply']);
+        return;
+      }
+      if (operation != 'upsert') {
+        await txn.update('settings', {'v':'0'}, where:'k=?', whereArgs:['sync_apply']);
+        return;
+      }
+
+      if (table == 'products') {
+        final name = payload['name']?.toString() ?? '';
+        if (localId == null && name.isNotEmpty) {
+          final same = await txn.query('products',columns:['id'],where:'name=? COLLATE NOCASE',whereArgs:[name],limit:1);
+          if (same.isNotEmpty) localId = same.first['id'] as int;
+        }
+        final values = <String,Object?>{
+          'name':name,'qty':payload['qty'] ?? 0,'retail':payload['retail'] ?? 0,
+          'wholesale':payload['wholesale'] ?? 0,'cost_price':payload['cost_price'] ?? 0,
+        };
+        if (localId == null) localId = await txn.insert('products',values);
+        else await txn.update('products',values,where:'id=?',whereArgs:[localId]);
+      } else if (table == 'invoices') {
+        final values = <String,Object?>{
+          'kind':payload['kind'] ?? 'بيع','sale_type':payload['sale_type'],
+          'customer_name':payload['customer_name'] ?? '',
+          'customer_phone':payload['customer_phone'] ?? '',
+          'total':payload['total'] ?? 0,'cost_total':payload['cost_total'] ?? 0,
+          'created_at':payload['created_at'] ?? DateTime.now().toIso8601String(),
+          'status':payload['status'] ?? 'active','invoice_name':payload['invoice_name'] ?? '',
+        };
+        if (localId == null) localId = await txn.insert('invoices',values);
+        else await txn.update('invoices',values,where:'id=?',whereArgs:[localId]);
+      } else if (table == 'invoice_items') {
+        final invoiceRemote = payload['invoice_id']?.toString() ?? '';
+        final productRemote = payload['product_id']?.toString() ?? '';
+        final invoiceMap = await txn.query('sync_id_map',where:'source_device_id=? AND entity_type=? AND remote_id=?',whereArgs:[source,'invoices',invoiceRemote],limit:1);
+        if (invoiceMap.isEmpty) throw Exception('الفاتورة المرتبطة بالصنف لم تصل بعد');
+        var productMap = await txn.query('sync_id_map',where:'source_device_id=? AND entity_type=? AND remote_id=?',whereArgs:[source,'products',productRemote],limit:1);
+        int? productLocalId = productMap.isEmpty ? null : productMap.first['local_id'] as int?;
+        if (productLocalId == null) {
+          final same = await txn.query('products',columns:['id'],where:'name=? COLLATE NOCASE',whereArgs:[payload['product_name']],limit:1);
+          if (same.isEmpty) throw Exception('الصنف المرتبط بالفاتورة غير موجود');
+          productLocalId = same.first['id'] as int;
+          await txn.insert('sync_id_map',{'source_device_id':source,'entity_type':'products','remote_id':productRemote,'local_id':productLocalId},conflictAlgorithm:ConflictAlgorithm.replace);
+        }
+        final values = <String,Object?>{
+          'invoice_id':invoiceMap.first['local_id'],'product_id':productLocalId,
+          'product_name':payload['product_name'] ?? '','qty':payload['qty'] ?? 0,
+          'unit_price':payload['unit_price'] ?? 0,'unit_cost':payload['unit_cost'] ?? 0,
+          'unit_wholesale':payload['unit_wholesale'] ?? 0,'line_total':payload['line_total'] ?? 0,
+          'old_retail':payload['old_retail'],'old_wholesale':payload['old_wholesale'],
+          'new_retail':payload['new_retail'],'new_wholesale':payload['new_wholesale'],
+        };
+        if (localId == null) localId = await txn.insert('invoice_items',values);
+        else await txn.update('invoice_items',values,where:'id=?',whereArgs:[localId]);
+      } else if (table == 'logs') {
+        int? invoiceLocalId;
+        final invoiceRemote = payload['invoice_id']?.toString() ?? '';
+        if (invoiceRemote.isNotEmpty && invoiceRemote != 'null') {
+          final invoiceMap = await txn.query('sync_id_map',where:'source_device_id=? AND entity_type=? AND remote_id=?',whereArgs:[source,'invoices',invoiceRemote],limit:1);
+          if (invoiceMap.isNotEmpty) invoiceLocalId = invoiceMap.first['local_id'] as int?;
+        }
+        final values = <String,Object?>{
+          'kind':payload['kind'] ?? '','product':payload['product'] ?? '',
+          'qty':payload['qty'] ?? 0,'price':payload['price'] ?? 0,
+          'old_retail':payload['old_retail'],'new_retail':payload['new_retail'],
+          'old_wholesale':payload['old_wholesale'],'new_wholesale':payload['new_wholesale'],
+          'total':payload['total'] ?? 0,
+          'created_at':payload['created_at'] ?? DateTime.now().toIso8601String(),
+          'invoice_id':invoiceLocalId,
+        };
+        if (localId == null) localId = await txn.insert('logs',values);
+        else await txn.update('logs',values,where:'id=?',whereArgs:[localId]);
+      } else if (table == 'cash_movements') {
+        final values = <String,Object?>{
+          'kind':payload['kind'] ?? 'داخل','reason':payload['reason'] ?? '',
+          'amount':payload['amount'] ?? 0,
+          'created_at':payload['created_at'] ?? DateTime.now().toIso8601String(),
+        };
+        if (localId == null) localId = await txn.insert('cash_movements',values);
+        else await txn.update('cash_movements',values,where:'id=?',whereArgs:[localId]);
+      }
+      if (localId != null) {
+        await txn.insert('sync_id_map',{'source_device_id':source,'entity_type':table,'remote_id':remoteId,'local_id':localId},conflictAlgorithm:ConflictAlgorithm.replace);
+      }
+      await txn.update('settings', {'v':'0'}, where:'k=?', whereArgs:['sync_apply']);
+    });
+  }
+
   Future<void> init() async {
     final path = await databaseFilePath;
-    db = await openDatabase(path, version: 8, onCreate: (d, v) async {
+    db = await openDatabase(path, version: 9, onCreate: (d, v) async {
       await d.execute('''CREATE TABLE products(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL COLLATE NOCASE UNIQUE, qty INTEGER NOT NULL DEFAULT 0, retail REAL NOT NULL DEFAULT 0, wholesale REAL NOT NULL DEFAULT 0, cost_price REAL NOT NULL DEFAULT 0)''');
       await d.execute('''CREATE TABLE logs(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, product TEXT NOT NULL, qty INTEGER NOT NULL DEFAULT 0, price REAL NOT NULL DEFAULT 0, old_retail REAL, new_retail REAL, old_wholesale REAL, new_wholesale REAL, total REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL, invoice_id INTEGER)''');
       await d.execute('''CREATE TABLE settings(k TEXT PRIMARY KEY, v TEXT NOT NULL)''');
@@ -185,7 +299,7 @@ await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREM
         await d.execute('ALTER TABLE invoice_items ADD COLUMN new_retail REAL');
         await d.execute('ALTER TABLE invoice_items ADD COLUMN new_wholesale REAL');
       }
-      // Sync triggers are rebuilt after all migrations.
+      if (oldVersion < 9) await _createSyncOutbox(d);
       if (oldVersion < 5) {
         await d.execute("UPDATE settings SET v='' WHERE k='purchase_pin' AND v='1234'");
         await d.insert('settings', {'k':'purchase_pin','v':''}, conflictAlgorithm: ConflictAlgorithm.ignore);
