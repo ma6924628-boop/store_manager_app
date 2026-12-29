@@ -15,6 +15,8 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Supabase.initialize(url: supabaseUrl, anonKey: supabasePublishableKey);
   await StoreDb.instance.init();
+  await StoreDb.instance.seedExistingRows();
+  SyncCoordinator.instance.start();
   runApp(const StoreApp());
 }
 
@@ -244,6 +246,22 @@ class StoreDb {
       }
       await txn.update('settings', {'v':'0'}, where:'k=?', whereArgs:['sync_apply']);
     });
+  }
+
+  Future<void> seedExistingRows() async {
+    final state = await d.query('settings', where:'k=?', whereArgs:['sync_seeded'], limit:1);
+    if (state.isNotEmpty && state.first['v'] == '1') return;
+    for (final table in ['products','invoices','invoice_items','logs','cash_movements']) {
+      final rows = await d.query(table);
+      for (final row in rows) {
+        await d.insert('sync_outbox', {
+          'event_id': _newUuid(), 'entity_type': table, 'entity_id': row['id'].toString(),
+          'operation': 'upsert', 'payload': jsonEncode(row),
+          'created_at': DateTime.now().toUtc().toIso8601String(),
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+    }
+    await d.insert('settings', {'k':'sync_seeded','v':'1'}, conflictAlgorithm:ConflictAlgorithm.replace);
   }
 
   Future<void> init() async {
@@ -544,6 +562,101 @@ await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREM
   Future<String> pin() async { final r=await d.query('settings',where:'k=?',whereArgs:['purchase_pin'],limit:1); return r.isEmpty ? '' : r.first['v'] as String; }
   Future<bool> hasPin() async => (await pin()).isNotEmpty;
   Future<void> changePin(String value) async => d.insert('settings', {'k':'purchase_pin','v':value}, conflictAlgorithm: ConflictAlgorithm.replace);
+}
+
+
+final ValueNotifier<int> syncRevision = ValueNotifier<int>(0);
+const _syncVault = FlutterSecureStorage();
+
+class SyncCoordinator with WidgetsBindingObserver {
+  SyncCoordinator._();
+  static final instance = SyncCoordinator._();
+  Timer? _timer;
+  bool _running = false;
+  bool _started = false;
+  String? lastError;
+
+  void start() {
+    if (_started) return;
+    _started = true;
+    WidgetsBinding.instance.addObserver(this);
+    _timer = Timer.periodic(const Duration(seconds: 25), (_) => syncNow());
+    syncNow();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) syncNow();
+  }
+
+  Future<void> syncNow() async {
+    if (_running) return;
+    final token = await _syncVault.read(key:'device_token');
+    final storeId = await _syncVault.read(key:'store_id');
+    final ownDeviceId = await _syncVault.read(key:'device_id');
+    if (token == null || storeId == null || ownDeviceId == null) return;
+    _running = true;
+    var changed = false;
+    try {
+      final pending = await StoreDb.instance.pendingSyncEvents(limit:100);
+      for (final event in pending) {
+        final eventId = event['event_id'].toString();
+        try {
+          final payload = jsonDecode(event['payload'].toString());
+          final response = await Supabase.instance.client.functions.invoke('api',
+            body:{
+              'action':'push_event',
+              'client_event_id':eventId,
+              'entity_type':event['entity_type'],
+              'entity_id':event['entity_id'],
+              'operation':event['operation'],
+              'payload':payload,
+            },
+            headers:{'Authorization':'Bearer $token'});
+          if (response.status < 200 || response.status >= 300) throw Exception(response.data.toString());
+          await StoreDb.instance.markSyncEventsSent([eventId]);
+        } catch (e) {
+          await StoreDb.instance.recordSyncEventFailure(eventId,e.toString());
+          throw Exception('تعذر رفع التغييرات: $e');
+        }
+      }
+
+      final state = await StoreDb.instance.d.query('settings',where:'k=?',whereArgs:['sync_last_seq'],limit:1);
+      var cursor = state.isEmpty ? 0 : int.tryParse(state.first['v'].toString()) ?? 0;
+      for (var page=0; page<20; page++) {
+        final response = await Supabase.instance.client.functions.invoke('api',
+          body:{'action':'pull_events','after_seq':cursor,'limit':200},
+          headers:{'Authorization':'Bearer $token'});
+        if (response.status < 200 || response.status >= 300) throw Exception(response.data.toString());
+        final data = Map<String,dynamic>.from(response.data as Map);
+        final events = (data['events'] as List? ?? []);
+        if (events.isEmpty) break;
+        for (final raw in events) {
+          final event = Map<String,Object?>.from(raw as Map);
+          final seq = int.tryParse(event['server_seq'].toString()) ?? cursor;
+          if (event['device_id']?.toString() != ownDeviceId) {
+            await StoreDb.instance.applyRemoteSyncEvent(event);
+            changed = true;
+          }
+          if (seq > cursor) cursor = seq;
+        }
+        await StoreDb.instance.d.insert('settings',{'k':'sync_last_seq','v':cursor.toString()},conflictAlgorithm:ConflictAlgorithm.replace);
+        if (events.length < 200) break;
+      }
+      lastError = null;
+      if (changed) syncRevision.value++;
+    } catch (e) {
+      lastError = e.toString();
+    } finally {
+      _running = false;
+    }
+  }
+
+  void dispose() {
+    _timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    _started = false;
+  }
 }
 
 class StoreApp extends StatelessWidget {
