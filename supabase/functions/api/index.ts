@@ -66,7 +66,45 @@ Deno.serve(async req => {
       const {error}=await supabase.from('store_devices').update({revoked_at:new Date().toISOString()}).eq('store_id',device.store_id).eq('id',target).neq('role','owner'); if(error) throw error; return json({ok:true});
     }
     if(action==='push_event') {
-      const {data,error}=await supabase.rpc('append_sync_event',{p_store_id:device.store_id,p_device_id:device.id,p_client_event_id:body.client_event_id,p_entity_type:String(body.entity_type),p_entity_id:String(body.entity_id),p_operation:String(body.operation),p_payload:body.payload??{}}); if(error) throw error; return json(data?.[0]??{});
+      const entityType=String(body.entity_type??'');
+      const entityId=String(body.entity_id??'');
+      const operation=String(body.operation??'');
+      const payload={...(body.payload??{})};
+      if(!['products','logs','invoices','invoice_items','cash_movements'].includes(entityType)) return json({error:'unsupported_entity'},400);
+      if(device.role==='worker') {
+        if(entityType==='invoices' && (payload.kind!=='بيع' || payload.status==='cancelled')) return json({error:'owner_only_purchase_and_invoice_control'},403);
+        if(entityType==='logs' && payload.kind!=='بيع') return json({error:'owner_only_operation'},403);
+        if(entityType==='cash_movements' && !(payload.kind==='داخل' && String(payload.reason??'').startsWith('مبيعات فاتورة رقم'))) return json({error:'owner_only_cash_movement'},403);
+        if(entityType==='invoice_items') {
+          const parentId=String(payload.invoice_id??'');
+          const {data:parent}=await supabase.from('sync_events').select('payload').eq('store_id',device.store_id).eq('device_id',device.id).eq('entity_type','invoices').eq('entity_id',parentId).order('server_seq',{ascending:false}).limit(1).maybeSingle();
+          if(!parent || parent.payload?.kind!=='بيع') return json({error:'owner_only_purchase_items'},403);
+        }
+        if(entityType==='products') {
+          const {data:latest}=await supabase.from('sync_events').select('payload').eq('store_id',device.store_id).eq('entity_type','products').eq('entity_id',entityId).order('server_seq',{ascending:false}).limit(1).maybeSingle();
+          if(!latest) return json({error:'worker_cannot_create_products'},403);
+          const previous=Number(payload.previous_qty), next=Number(payload.qty);
+          if(!Number.isFinite(previous)||!Number.isFinite(next)||next>previous) return json({error:'worker_stock_can_only_decrease_by_sales'},403);
+          for(const key of ['name','retail','wholesale','cost_price']) {
+            if(String(payload[key]??'')!==String(latest.payload?.[key]??'')) return json({error:'worker_cannot_edit_product_details'},403);
+          }
+          const current=Number(latest.payload?.qty??previous);
+          const merged=current+(next-previous);
+          if(merged<0) return json({error:'insufficient_shared_stock'},409);
+          payload.qty=merged;
+          payload.previous_qty=current;
+        }
+      } else if(entityType==='products' && payload.previous_qty!==undefined) {
+        const {data:latest}=await supabase.from('sync_events').select('payload').eq('store_id',device.store_id).eq('entity_type','products').eq('entity_id',entityId).order('server_seq',{ascending:false}).limit(1).maybeSingle();
+        if(latest) {
+          const delta=Number(payload.qty)-Number(payload.previous_qty);
+          payload.previous_qty=Number(latest.payload?.qty??payload.previous_qty);
+          payload.qty=payload.previous_qty+delta;
+        }
+      }
+      const {data,error}=await supabase.rpc('append_sync_event',{p_store_id:device.store_id,p_device_id:device.id,p_client_event_id:body.client_event_id,p_entity_type:entityType,p_entity_id:entityId,p_operation:operation,p_payload:payload});
+      if(error) throw error;
+      return json(data?.[0]??{});
     }
     if(action==='pull_events') {
       const after=Math.max(0,Number(body.after_seq)||0); const limit=Math.max(1,Math.min(500,Number(body.limit)||200));
