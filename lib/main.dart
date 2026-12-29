@@ -68,6 +68,8 @@ class StoreDb {
         last_error TEXT
       )
     ''');
+    await executor.execute("CREATE TABLE IF NOT EXISTS sync_id_map(source_device_id TEXT NOT NULL, entity_type TEXT NOT NULL, remote_id TEXT NOT NULL, local_id INTEGER NOT NULL, PRIMARY KEY(source_device_id,entity_type,remote_id))");
+    await executor.execute("INSERT OR IGNORE INTO settings(k,v) VALUES('sync_apply','0')");
     const specs = <String, List<String>>{
       'products': ['id','name','qty','retail','wholesale','cost_price'],
       'logs': ['id','kind','product','qty','price','old_retail','new_retail','old_wholesale','new_wholesale','total','created_at','invoice_id'],
@@ -78,23 +80,26 @@ class StoreDb {
     String eventId() => "lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))),2) || '-' || substr('89ab', abs(random()) % 4 + 1, 1) || substr(lower(hex(randomblob(2))),2) || '-' || lower(hex(randomblob(6)))";
     for (final entry in specs.entries) {
       final table = entry.key, columns = entry.value;
-      final newJson = columns.map((c) => "'$c', NEW.$c").join(', ');
+      final newJson = columns.map((c) => "'$c', NEW.$c").join(', ') + (table == 'products' ? ", 'previous_qty', OLD.qty" : '');
       final oldJson = columns.map((c) => "'$c', OLD.$c").join(', ');
       final idColumn = columns.first;
+      await executor.execute('DROP TRIGGER IF EXISTS sync_${table}_insert');
+      await executor.execute('DROP TRIGGER IF EXISTS sync_${table}_update');
+      await executor.execute('DROP TRIGGER IF EXISTS sync_${table}_delete');
       await executor.execute('''
-        CREATE TRIGGER IF NOT EXISTS sync_${table}_insert AFTER INSERT ON $table BEGIN
+        CREATE TRIGGER sync_${table}_insert AFTER INSERT ON $table WHEN COALESCE((SELECT v FROM settings WHERE k='sync_apply'),'0') <> '1' BEGIN
           INSERT INTO sync_outbox(event_id,entity_type,entity_id,operation,payload,created_at)
           VALUES (${eventId()},'$table',CAST(NEW.$idColumn AS TEXT),'upsert',json_object($newJson),strftime('%Y-%m-%dT%H:%M:%fZ','now'));
         END
       ''');
       await executor.execute('''
-        CREATE TRIGGER IF NOT EXISTS sync_${table}_update AFTER UPDATE ON $table BEGIN
+        CREATE TRIGGER sync_${table}_update AFTER UPDATE ON $table WHEN COALESCE((SELECT v FROM settings WHERE k='sync_apply'),'0') <> '1' BEGIN
           INSERT INTO sync_outbox(event_id,entity_type,entity_id,operation,payload,created_at)
           VALUES (${eventId()},'$table',CAST(NEW.$idColumn AS TEXT),'upsert',json_object($newJson),strftime('%Y-%m-%dT%H:%M:%fZ','now'));
         END
       ''');
       await executor.execute('''
-        CREATE TRIGGER IF NOT EXISTS sync_${table}_delete AFTER DELETE ON $table BEGIN
+        CREATE TRIGGER sync_${table}_delete AFTER DELETE ON $table WHEN COALESCE((SELECT v FROM settings WHERE k='sync_apply'),'0') <> '1' BEGIN
           INSERT INTO sync_outbox(event_id,entity_type,entity_id,operation,payload,created_at)
           VALUES (${eventId()},'$table',CAST(OLD.$idColumn AS TEXT),'delete',json_object($oldJson),strftime('%Y-%m-%dT%H:%M:%fZ','now'));
         END
@@ -128,7 +133,7 @@ class StoreDb {
 
   Future<void> init() async {
     final path = await databaseFilePath;
-    db = await openDatabase(path, version: 7, onCreate: (d, v) async {
+    db = await openDatabase(path, version: 8, onCreate: (d, v) async {
       await d.execute('''CREATE TABLE products(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL COLLATE NOCASE UNIQUE, qty INTEGER NOT NULL DEFAULT 0, retail REAL NOT NULL DEFAULT 0, wholesale REAL NOT NULL DEFAULT 0, cost_price REAL NOT NULL DEFAULT 0)''');
       await d.execute('''CREATE TABLE logs(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, product TEXT NOT NULL, qty INTEGER NOT NULL DEFAULT 0, price REAL NOT NULL DEFAULT 0, old_retail REAL, new_retail REAL, old_wholesale REAL, new_wholesale REAL, total REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL, invoice_id INTEGER)''');
       await d.execute('''CREATE TABLE settings(k TEXT PRIMARY KEY, v TEXT NOT NULL)''');
@@ -152,9 +157,7 @@ await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREM
         await d.execute('ALTER TABLE invoice_items ADD COLUMN new_retail REAL');
         await d.execute('ALTER TABLE invoice_items ADD COLUMN new_wholesale REAL');
       }
-      if (oldVersion < 4) {
-        await _createSyncOutbox(d);
-      }
+      // Sync triggers are rebuilt after all migrations.
       if (oldVersion < 5) {
         await d.execute("UPDATE settings SET v='' WHERE k='purchase_pin' AND v='1234'");
         await d.insert('settings', {'k':'purchase_pin','v':''}, conflictAlgorithm: ConflictAlgorithm.ignore);
