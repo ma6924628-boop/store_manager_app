@@ -43,6 +43,22 @@ jobs:
               source = source.replace(marker, permission + '\n    ' + marker, 1)
               manifest.write_text(source)
           print('Verified INTERNET permission in the release Android manifest')
+
+          # Route Supabase email-confirmation links back into the installed Android app.
+          source = manifest.read_text()
+          deep_link = '''          <intent-filter>
+              <action android:name="android.intent.action.VIEW" />
+              <category android:name="android.intent.category.DEFAULT" />
+              <category android:name="android.intent.category.BROWSABLE" />
+              <data android:scheme="io.supabase.algendygroup" android:host="login-callback" />
+          </intent-filter>'''
+          if 'io.supabase.algendygroup' not in source:
+              activity_end = source.find('</activity>')
+              if activity_end < 0:
+                  raise SystemExit('Android manifest has no activity element for deep links')
+              source = source[:activity_end] + deep_link + '\\n        ' + source[activity_end:]
+              manifest.write_text(source)
+          print('Verified Algendy Group email-confirmation deep link')
           PY
       - name: Get packages
         run: flutter pub get
