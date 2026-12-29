@@ -46,7 +46,7 @@ class _AccountWelcomePageState extends State<AccountWelcomePage> {
     try {
       final auth = Supabase.instance.client.auth;
       if (register) {
-        final result = await auth.signUp(email: email.text.trim(), password: password.text);
+        final result = await auth.signUp(email: email.text.trim(), password: password.text, emailRedirectTo: 'io.supabase.algendygroup://login-callback');
         if (result.session == null) {
           if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم إنشاء الحساب. أكد البريد الإلكتروني ثم سجل الدخول.')));
         } else if (mounted) Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => CreateStorePage(home: widget.home, onStoreReady: widget.onStoreReady)));
