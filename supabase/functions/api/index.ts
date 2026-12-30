@@ -1,13 +1,13 @@
 // Supabase Edge Function: single authenticated API router for Algendy Group.
 // Configure SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, and OWNER_BOOTSTRAP_SECRET as function secrets.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
+const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-device-token', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const supabase = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
 const sha = async (s: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))).map(x => x.toString(16).padStart(2,'0')).join('');
 const randomToken = (n=32) => { const b=crypto.getRandomValues(new Uint8Array(n)); return btoa(String.fromCharCode(...b)).replaceAll('+','-').replaceAll('/','_').replaceAll('=',''); };
 const randomCode = () => { const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; const b=crypto.getRandomValues(new Uint8Array(8)); return Array.from(b,x=>alphabet[x%alphabet.length]).join(''); };
-const getDevice = async (req: Request) => { const token=req.headers.get('authorization')?.replace(/^Bearer\s+/i,'') ?? ''; if(!token) return null; const hash=await sha(token); const {data,error}=await supabase.from('store_devices').select('id,store_id,role,revoked_at').eq('credential_hash',hash).is('revoked_at',null).maybeSingle(); return error?null:data; };
+const getDevice = async (req: Request) => { const token=req.headers.get('x-device-token')?.trim() ?? ''; if(!token) return null; const hash=await sha(token); const {data,error}=await supabase.from('store_devices').select('id,store_id,role,revoked_at').eq('credential_hash',hash).is('revoked_at',null).maybeSingle(); return error?null:data; };
 Deno.serve(async req => {
   if(req.method==='OPTIONS') return new Response('ok',{headers:cors});
   if(req.method!=='POST') return json({error:'method_not_allowed'},405);
