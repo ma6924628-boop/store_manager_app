@@ -651,7 +651,7 @@ class SyncCoordinator with WidgetsBindingObserver {
               'operation':event['operation'],
               'payload':payload,
             },
-            headers:{'Authorization':'Bearer $token'});
+            headers:{'x-device-token':token});
           if (response.status < 200 || response.status >= 300) throw Exception(response.data.toString());
           await StoreDb.instance.markSyncEventsSent([eventId]);
         } catch (e) {
@@ -665,7 +665,7 @@ class SyncCoordinator with WidgetsBindingObserver {
       for (var page=0; page<20; page++) {
         final response = await Supabase.instance.client.functions.invoke('api',
           body:{'action':'pull_events','after_seq':cursor,'limit':200},
-          headers:{'Authorization':'Bearer $token'});
+          headers:{'x-device-token':token});
         if (response.status < 200 || response.status >= 300) throw Exception(response.data.toString());
         final data = Map<String,dynamic>.from(response.data as Map);
         final events = (data['events'] as List? ?? []);
