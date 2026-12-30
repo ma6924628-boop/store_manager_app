@@ -158,7 +158,7 @@ class _ManagerPageState extends State<ManagerPage> {
   Future<Map<String,dynamic>> call(Map<String,dynamic> body) async {
     final token = await _vault.read(key:'device_token');
     if (token == null) throw Exception('بيانات الجهاز غير موجودة');
-    final r = await Supabase.instance.client.functions.invoke('api', body:body, headers:{'Authorization':'Bearer ' + token});
+    final r = await Supabase.instance.client.functions.invoke('api', body:body, headers:{'x-device-token':token});
     if (r.status < 200 || r.status >= 300) throw Exception(r.data.toString());
     return Map<String,dynamic>.from(r.data as Map);
   }
