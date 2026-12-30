@@ -637,6 +637,7 @@ class SyncCoordinator with WidgetsBindingObserver {
     _running = true;
     var changed = false;
     try {
+      String? pushError;
       final pending = await StoreDb.instance.pendingSyncEvents(limit:100);
       for (final event in pending) {
         final eventId = event['event_id'].toString();
@@ -656,7 +657,9 @@ class SyncCoordinator with WidgetsBindingObserver {
           await StoreDb.instance.markSyncEventsSent([eventId]);
         } catch (e) {
           await StoreDb.instance.recordSyncEventFailure(eventId,e.toString());
-          throw Exception('تعذر رفع التغييرات: $e');
+          pushError ??= 'تعذر رفع بعض التغييرات: $e';
+          // Keep this event pending, but do not let one bad/outdated event
+          // prevent this device from downloading valid changes from the store.
         }
       }
 
@@ -682,7 +685,7 @@ class SyncCoordinator with WidgetsBindingObserver {
         await StoreDb.instance.d.insert('settings',{'k':'sync_last_seq','v':cursor.toString()},conflictAlgorithm:ConflictAlgorithm.replace);
         if (events.length < 200) break;
       }
-      lastError = null;
+      lastError = pushError;
       if (changed) syncRevision.value++;
     } catch (e) {
       lastError = e.toString();
