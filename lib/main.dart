@@ -342,8 +342,17 @@ await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREM
     if (db != null) { await db!.close(); db = null; }
     activeStoreId = storeId;
     final newPath = await databaseFilePath;
-    if (migrateLocalData && oldPath != newPath && !await File(newPath).exists() && await File(oldPath).exists()) await File(oldPath).copy(newPath);
+    var copiedLocalDatabase = false;
+    if (migrateLocalData && oldPath != newPath && !await File(newPath).exists() && await File(oldPath).exists()) {
+      await File(oldPath).copy(newPath);
+      copiedLocalDatabase = true;
+    }
     await init();
+    // The pre-account database may already have been marked seeded before it
+    // was associated with a store. Re-seed its existing rows into this store.
+    if (copiedLocalDatabase) {
+      await d.delete('settings', where: "k IN ('sync_seeded','sync_last_seq')");
+    }
     await seedExistingRows();
   }
   Database get d => db!;
@@ -719,7 +728,7 @@ class _HomePageState extends State<HomePage> {
   Future<void> _loadRole() async {final role=await const FlutterSecureStorage().read(key:'store_role');if(mounted)setState(()=>isOwner=role=='owner');}
   void _onSynced(){if(mounted)setState((){productRevision++;invoiceRevision++;});}
   @override void dispose(){syncRevision.removeListener(_onSynced);super.dispose();}
-  @override Widget build(BuildContext context) => Scaffold(appBar:AppBar(title:Text(titles[tab],style:const TextStyle(fontWeight:FontWeight.bold)), actions:[if(tab==0 && isOwner) IconButton(onPressed:()=>showProductDialog(context,refresh),icon:const Icon(Icons.add_circle_outline),tooltip:'إضافة صنف'),if(tab==2) IconButton(onPressed:()=>changePurchasePinDialog(context),icon:const Icon(Icons.password),tooltip:'تغيير كلمة مرور المشتريات'),if(isOwner) IconButton(onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const ManagerPage())),icon:const Icon(Icons.manage_accounts_outlined),tooltip:'إدارة المحل'),IconButton(onPressed:()=>SyncCoordinator.instance.syncNow(),icon:const Icon(Icons.sync),tooltip:'مزامنة البيانات')]), body:IndexedStack(index:tab,children:[ProductsPage(key:ValueKey('p$productRevision'),mode:'أصناف'),InvoicePage(key:ValueKey('sale$invoiceRevision'),initialKind:'بيع'),InvoicePage(key:ValueKey('purchase$invoiceRevision'),initialKind:'شراء'),const RecordsPage()]), bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:(v)async{if(v==2&&!await requirePurchaseAccess(context))return;if(mounted)setState((){if(v==0)productRevision++;if(v==1||v==2)invoiceRevision++;tab=v;});},destinations:const [NavigationDestination(icon:Icon(Icons.inventory_2_outlined),selectedIcon:Icon(Icons.inventory_2),label:'الأصناف'),NavigationDestination(icon:Icon(Icons.point_of_sale_outlined),selectedIcon:Icon(Icons.point_of_sale),label:'فاتورة بيع'),NavigationDestination(icon:Icon(Icons.shopping_bag_outlined),selectedIcon:Icon(Icons.shopping_bag),label:'فاتورة شراء'),NavigationDestination(icon:Icon(Icons.history),label:'السجل')]));
+  @override Widget build(BuildContext context) => Scaffold(appBar:AppBar(title:Text(titles[tab],style:const TextStyle(fontWeight:FontWeight.bold)), actions:[if(tab==0 && isOwner) IconButton(onPressed:()=>showProductDialog(context,refresh),icon:const Icon(Icons.add_circle_outline),tooltip:'إضافة صنف'),if(tab==2) IconButton(onPressed:()=>changePurchasePinDialog(context),icon:const Icon(Icons.password),tooltip:'تغيير كلمة مرور المشتريات'),if(isOwner) IconButton(onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const ManagerPage())),icon:const Icon(Icons.manage_accounts_outlined),tooltip:'إدارة المحل'),IconButton(onPressed:() async { await SyncCoordinator.instance.syncNow(); if(context.mounted){ final error=SyncCoordinator.instance.lastError; ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(error==null?'تمت محاولة المزامنة':'تعذر إتمام المزامنة: $error'))); } },icon:const Icon(Icons.sync),tooltip:'مزامنة البيانات')]), body:IndexedStack(index:tab,children:[ProductsPage(key:ValueKey('p$productRevision'),mode:'أصناف'),InvoicePage(key:ValueKey('sale$invoiceRevision'),initialKind:'بيع'),InvoicePage(key:ValueKey('purchase$invoiceRevision'),initialKind:'شراء'),const RecordsPage()]), bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:(v)async{if(v==2&&!await requirePurchaseAccess(context))return;if(mounted)setState((){if(v==0)productRevision++;if(v==1||v==2)invoiceRevision++;tab=v;});},destinations:const [NavigationDestination(icon:Icon(Icons.inventory_2_outlined),selectedIcon:Icon(Icons.inventory_2),label:'الأصناف'),NavigationDestination(icon:Icon(Icons.point_of_sale_outlined),selectedIcon:Icon(Icons.point_of_sale),label:'فاتورة بيع'),NavigationDestination(icon:Icon(Icons.shopping_bag_outlined),selectedIcon:Icon(Icons.shopping_bag),label:'فاتورة شراء'),NavigationDestination(icon:Icon(Icons.history),label:'السجل')]));
   void refresh()=>setState((){productRevision++;invoiceRevision++;});
 }
 
