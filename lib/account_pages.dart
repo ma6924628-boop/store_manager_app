@@ -152,6 +152,7 @@ class _ManagerPageState extends State<ManagerPage> {
   final expiry = TextEditingController(text:'60'), uses = TextEditingController(text:'1');
   String? code, storeId;
   bool busy = false;
+  String? deviceLoadError;
   List<dynamic> devices = [];
   @override void initState(){super.initState(); load();}
   @override void dispose(){expiry.dispose();uses.dispose();super.dispose();}
@@ -164,7 +165,13 @@ class _ManagerPageState extends State<ManagerPage> {
   }
   Future<void> load() async {
     storeId = await _vault.read(key:'store_id');
-    try { final d = await call({'action':'list_devices'}); devices = (d['devices'] as List?) ?? []; } catch (_) {}
+    try {
+      final d = await call({'action':'list_devices'});
+      devices = (d['devices'] as List?) ?? [];
+      deviceLoadError = null;
+    } catch (e) {
+      deviceLoadError = e.toString();
+    }
     if (mounted) setState((){});
   }
   Future<void> makeCode() async {
@@ -173,7 +180,19 @@ class _ManagerPageState extends State<ManagerPage> {
     catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}
     finally{if(mounted)setState(()=>busy=false);}
   }
-  Future<void> revoke(String id) async { try { await call({'action':'revoke_device','device_id':id}); await load(); } catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));} }
+  Future<void> revoke(String id) async {
+    if (busy) return;
+    setState(()=>busy=true);
+    try {
+      await call({'action':'revoke_device','device_id':id});
+      await load();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تم حظر الجهاز ومنعه من المزامنة')));
+    } catch(e) {
+      if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر حظر الجهاز: $e')));
+    } finally {
+      if(mounted) setState(()=>busy=false);
+    }
+  }
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('إدارة المحل والعمال')),body:ListView(padding:const EdgeInsets.all(16),children:[
     const Text('رقم المحل',style:TextStyle(fontWeight:FontWeight.bold)),SelectableText(storeId??'جارٍ التحميل...'),
     const Divider(),const Text('إنشاء كود انضمام',style:TextStyle(fontWeight:FontWeight.bold)),
@@ -182,6 +201,7 @@ class _ManagerPageState extends State<ManagerPage> {
     const SizedBox(height:10),FilledButton(onPressed:busy?null:makeCode,child:const Text('إنشاء كود')),
     if(code!=null) Card(child:Padding(padding:const EdgeInsets.all(14),child:Column(children:[const Text('كود الانضمام'),SelectableText(code!,style:const TextStyle(fontSize:24,fontWeight:FontWeight.bold)),TextButton.icon(onPressed:()=>Clipboard.setData(ClipboardData(text:'رقم المحل: '+(storeId??'')+'\\nالكود: '+(code??''))),icon:const Icon(Icons.copy),label:const Text('نسخ بيانات الانضمام'))]))),
     const Divider(),const Text('الأجهزة المرتبطة',style:TextStyle(fontWeight:FontWeight.bold)),
-    ...devices.map((item){final d=Map<String,dynamic>.from(item as Map);return ListTile(title:Text(d['device_name']?.toString()??'جهاز'),subtitle:Text(d['role']=='owner'?'مدير':'عامل'),trailing:d['role']=='owner'?null:IconButton(onPressed:()=>revoke(d['id'].toString()),icon:const Icon(Icons.block,color:Colors.red)));})
+    if(deviceLoadError!=null) ListTile(title:const Text('تعذر تحميل الأجهزة'),subtitle:Text(deviceLoadError!),trailing:IconButton(onPressed:load,icon:const Icon(Icons.refresh))),
+    ...devices.map((item){final d=Map<String,dynamic>.from(item as Map);final revoked=d['revoked_at']!=null;return ListTile(title:Text(d['device_name']?.toString()??'جهاز'),subtitle:Text(revoked?'محظور':(d['role']=='owner'?'مدير':'عامل')),trailing:d['role']=='owner'?null:(revoked?const Icon(Icons.check_circle,color:Colors.green):IconButton(onPressed:busy?null:()=>revoke(d['id'].toString()),icon:const Icon(Icons.block,color:Colors.red))));})
   ]));
 }
