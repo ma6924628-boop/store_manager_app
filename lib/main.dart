@@ -160,7 +160,9 @@ class StoreDb {
   }
 
   Future<void> seedExistingRows() async {
-    final state = await d.query('settings', where:'k=?', whereArgs:['sync_seeded'], limit:1);
+    // Versioned marker lets already-created stores seed their existing local
+    // rows once after upgrading, even if an older build set sync_seeded early.
+    final state = await d.query('settings', where:'k=?', whereArgs:['sync_seeded_v2'], limit:1);
     if (state.isNotEmpty && state.first['v'] == '1') return;
     for (final table in ['products','invoices','invoice_items','logs','cash_movements']) {
       final rows = await d.query(table);
@@ -175,7 +177,7 @@ class StoreDb {
         }, conflictAlgorithm: ConflictAlgorithm.ignore);
       }
     }
-    await d.insert('settings', {'k':'sync_seeded','v':'1'}, conflictAlgorithm:ConflictAlgorithm.replace);
+    await d.insert('settings', {'k':'sync_seeded_v2','v':'1'}, conflictAlgorithm:ConflictAlgorithm.replace);
   }
 
   Future<void> applyRemoteSyncEvent(Map<String,Object?> event) async {
@@ -351,7 +353,7 @@ await d.execute('''CREATE TABLE cash_movements(id INTEGER PRIMARY KEY AUTOINCREM
     // The pre-account database may already have been marked seeded before it
     // was associated with a store. Re-seed its existing rows into this store.
     if (copiedLocalDatabase) {
-      await d.delete('settings', where: "k IN ('sync_seeded','sync_last_seq')");
+      await d.delete('settings', where: "k IN ('sync_seeded','sync_seeded_v2','sync_last_seq')");
     }
     await seedExistingRows();
   }
