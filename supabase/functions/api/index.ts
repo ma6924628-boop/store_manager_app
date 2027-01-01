@@ -60,10 +60,15 @@ Deno.serve(async req => {
       if(device.role!=='owner') return json({error:'owner_only'},403);
       const {data,error}=await supabase.from('store_devices').select('id,device_name,role,created_at,last_seen_at,revoked_at').eq('store_id',device.store_id).order('created_at',{ascending:false}); if(error) throw error; return json({devices:data});
     }
-    if(action==='revoke_device') {
+    if(action==='revoke_device' || action==='restore_device') {
       if(device.role!=='owner') return json({error:'owner_only'},403);
-      const target=String(body.device_id??''); if(target===device.id) return json({error:'cannot_revoke_current_owner_device'},400);
-      const {error}=await supabase.from('store_devices').update({revoked_at:new Date().toISOString()}).eq('store_id',device.store_id).eq('id',target).neq('role','owner'); if(error) throw error; return json({ok:true});
+      const target=String(body.device_id??'');
+      if(!target || target===device.id) return json({error:'invalid_target_device'},400);
+      const revokedAt=action==='revoke_device'?new Date().toISOString():null;
+      const {data,error}=await supabase.from('store_devices').update({revoked_at:revokedAt}).eq('store_id',device.store_id).eq('id',target).neq('role','owner').select('id');
+      if(error) throw error;
+      if(!data?.length) return json({error:'device_not_found'},404);
+      return json({ok:true,revoked:action==='revoke_device'});
     }
     if(action==='push_event') {
       const entityType=String(body.entity_type??'');
