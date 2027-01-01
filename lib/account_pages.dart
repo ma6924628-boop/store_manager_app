@@ -20,7 +20,19 @@ class _AccountGateState extends State<AccountGate> {
   @override void dispose() { accountGateRevision.removeListener(_onAccessChanged); super.dispose(); }
   Future<void> check() async {
     final token = await _vault.read(key: 'device_token');
-    final store = await _vault.read(key: 'store_id');
+    var store = await _vault.read(key: 'store_id');
+    if (token != null && token.isNotEmpty && (store == null || store.isEmpty)) {
+      try {
+        final response = await Supabase.instance.client.functions.invoke('api',body:{'action':'device_status'},headers:{'x-device-token':token});
+        if (response.status >= 200 && response.status < 300) {
+          final data = Map<String,dynamic>.from(response.data as Map);
+          store = data['store_id']?.toString();
+          await _vault.write(key:'store_id',value:store);
+          await _vault.write(key:'device_id',value:data['device_id']?.toString());
+          await _vault.write(key:'store_role',value:data['role']?.toString());
+        }
+      } catch (_) {}
+    }
     if (token != null && token.isNotEmpty && store != null && store.isNotEmpty) await widget.onStoreReady(store, false);
     if (mounted) setState(() { joined = token != null && token.isNotEmpty && store != null && store.isNotEmpty; loading = false; });
   }
