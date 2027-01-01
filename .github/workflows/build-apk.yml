@@ -1,8 +1,10 @@
 name: Build Android APK
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [ main ]
   push:
-    branches: [ main, master ]
+    branches: [ main, master, feature/algendy-group ]
 permissions:
   contents: read
 jobs:
@@ -21,15 +23,84 @@ jobs:
         with:
           channel: stable
           cache: true
+      - name: Show Flutter version
+        run: flutter --version
       - name: Generate Android platform files
-        run: flutter create --platforms=android --project-name store_manager_app .
+        run: |
+          flutter create --platforms=android --project-name store_manager_app .
+          sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 36/' android/app/build.gradle.kts
+          sed -i 's/android:label="store_manager_app"/android:label="Algendy Group"/' android/app/src/main/AndroidManifest.xml
+          sed -i 's/android:theme="@style\/LaunchTheme"/android:theme="@style\/NormalTheme"/' android/app/src/main/AndroidManifest.xml
+          python3 - <<'PY'
+          from pathlib import Path
+          manifest = Path('android/app/src/main/AndroidManifest.xml')
+          source = manifest.read_text()
+          permission = '<uses-permission android:name="android.permission.INTERNET" />'
+          if permission not in source:
+              marker = '<application'
+              if marker not in source:
+                  raise SystemExit('Android manifest has no application element')
+              source = source.replace(marker, permission + '\n    ' + marker, 1)
+              manifest.write_text(source)
+          print('Verified INTERNET permission in the release Android manifest')
+
+          # Route Supabase email-confirmation links back into the installed Android app.
+          source = manifest.read_text()
+          deep_link = '''          <intent-filter>
+              <action android:name="android.intent.action.VIEW" />
+              <category android:name="android.intent.category.DEFAULT" />
+              <category android:name="android.intent.category.BROWSABLE" />
+              <data android:scheme="io.supabase.algendygroup" android:host="login-callback" />
+          </intent-filter>'''
+          if 'io.supabase.algendygroup' not in source:
+              activity_end = source.find('</activity>')
+              if activity_end < 0:
+                  raise SystemExit('Android manifest has no activity element for deep links')
+              source = source[:activity_end] + deep_link + '\n        ' + source[activity_end:]
+              manifest.write_text(source)
+          print('Verified Algendy Group email-confirmation deep link')
+          PY
       - name: Get packages
         run: flutter pub get
+      - name: Generate Algendy Group launcher icon
+        run: dart run flutter_launcher_icons
+      - name: Align file_picker Android compile SDK
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          files = list(Path.home().glob(".pub-cache/hosted/pub.dev/file_picker-*/android/build.gradle"))
+          if not files:
+              raise SystemExit("Could not find file_picker Android build.gradle in the Pub cache")
+          for path in files:
+              source = path.read_text()
+              updated = re.sub(
+                  r"(compileSdkVersion\s+)(?:flutter\.compileSdkVersion|[0-9]+)",
+                  r"\g<1>36",
+                  source,
+              )
+              updated = re.sub(
+                  r"(compileSdk\s*=\s*)(?:flutter\.compileSdkVersion|[0-9]+)",
+                  r"\g<1>36",
+                  updated,
+              )
+              updated = re.sub(
+                  r"(compileSdk\s+)(?:flutter\.compileSdkVersion|[0-9]+)",
+                  r"\g<1>36",
+                  updated,
+              )
+              if updated == source:
+                  raise SystemExit(f"Could not identify compileSdk setting in {path}")
+              path.write_text(updated)
+              print(f"Set file_picker compileSdk to 36: {path}")
+          PY
+      - name: Analyze Dart and Flutter code
+        run: flutter analyze lib --no-fatal-infos
       - name: Build release APK
         run: flutter build apk --release
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: store-manager-android-apk
+          name: algendy-group-android-apk
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
