@@ -107,9 +107,22 @@ class StoreDb {
     String eventId() => "lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))),2) || '-' || substr('89ab', abs(random()) % 4 + 1, 1) || substr(lower(hex(randomblob(2))),2) || '-' || lower(hex(randomblob(6)))";
     for (final entry in specs.entries) {
       final table = entry.key, columns = entry.value;
-      final newJson = columns.map((c) => "'$c', NEW.$c").join(', ');
-      final updateJson = newJson + (table == 'products' ? ", 'previous_qty', OLD.qty" : '');
-      final oldJson = columns.map((c) => "'$c', OLD.$c").join(', ');
+      String jsonValue(String column, String row) {
+        final textColumns = <String>{'name','kind','product','created_at','sale_type','customer_name','customer_phone','status','invoice_name','product_name','reason'};
+        final value = '$row.$column';
+        if (!textColumns.contains(column)) return "COALESCE(CAST($value AS TEXT),'null')";
+        final escaped = "replace(replace(replace(replace(CAST($value AS TEXT), char(92), char(92)||char(92)), char(34), char(92)||char(34)), char(10), char(92)||'n'), char(13), char(92)||'r')";
+        return "CASE WHEN $value IS NULL THEN 'null' ELSE char(34)||$escaped||char(34) END";
+      }
+      String jsonObject(List<String> names, String row, {bool previousQty = false}) {
+        final pairs = <String>[];
+        for (final name in names) { pairs.add("'\\"$name\\":'||\${jsonValue(name,row)}"); }
+        if (previousQty) pairs.add("'\\"previous_qty\\":'||COALESCE(CAST(OLD.qty AS TEXT),'null')");
+        return "('{' || \${pairs.join(" || ',' || ")} || '}')";
+      }
+      final newJson = jsonObject(columns, 'NEW');
+      final updateJson = jsonObject(columns, 'NEW', previousQty: table == 'products');
+      final oldJson = jsonObject(columns, 'OLD');
       final idColumn = columns.first;
       await executor.execute('DROP TRIGGER IF EXISTS sync_${table}_insert');
       await executor.execute('DROP TRIGGER IF EXISTS sync_${table}_update');
@@ -117,19 +130,19 @@ class StoreDb {
       await executor.execute('''
         CREATE TRIGGER sync_${table}_insert AFTER INSERT ON $table WHEN COALESCE((SELECT v FROM settings WHERE k='sync_apply'),'0') <> '1' BEGIN
           INSERT INTO sync_outbox(event_id,entity_type,entity_id,operation,payload,created_at)
-          VALUES (${eventId()},'$table',CAST(NEW.$idColumn AS TEXT),'upsert',json_object($newJson),strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+          VALUES (${eventId()},'$table',CAST(NEW.$idColumn AS TEXT),'upsert',$newJson,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
         END
       ''');
       await executor.execute('''
         CREATE TRIGGER sync_${table}_update AFTER UPDATE ON $table WHEN COALESCE((SELECT v FROM settings WHERE k='sync_apply'),'0') <> '1' BEGIN
           INSERT INTO sync_outbox(event_id,entity_type,entity_id,operation,payload,created_at)
-          VALUES (${eventId()},'$table',CAST(NEW.$idColumn AS TEXT),'upsert',json_object($updateJson),strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+          VALUES (${eventId()},'$table',CAST(NEW.$idColumn AS TEXT),'upsert',$updateJson,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
         END
       ''');
       await executor.execute('''
         CREATE TRIGGER sync_${table}_delete AFTER DELETE ON $table WHEN COALESCE((SELECT v FROM settings WHERE k='sync_apply'),'0') <> '1' BEGIN
           INSERT INTO sync_outbox(event_id,entity_type,entity_id,operation,payload,created_at)
-          VALUES (${eventId()},'$table',CAST(OLD.$idColumn AS TEXT),'delete',json_object($oldJson),strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+          VALUES (${eventId()},'$table',CAST(OLD.$idColumn AS TEXT),'delete',$oldJson,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
         END
       ''');
     }
