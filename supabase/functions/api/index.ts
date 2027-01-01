@@ -82,7 +82,11 @@ Deno.serve(async req => {
       if(device.role==='worker') {
         if(entityType==='invoices' && (payload.kind!=='بيع' || payload.status==='cancelled')) return json({error:'owner_only_purchase_and_invoice_control'},403);
         if(entityType==='logs' && payload.kind!=='بيع') return json({error:'owner_only_operation'},403);
-        if(entityType==='cash_movements' && !(payload.kind==='داخل' && String(payload.reason??'').startsWith('مبيعات فاتورة رقم'))) return json({error:'owner_only_cash_movement'},403);
+        if(entityType==='cash_movements') {
+          const isInvoiceIncome=payload.kind==='داخل' && String(payload.reason??'').startsWith('مبيعات فاتورة رقم');
+          const isWorkerExpense=operation==='upsert' && payload.kind==='خارج' && String(payload.reason??'').trim().length>0 && Number(payload.amount)>0;
+          if(!isInvoiceIncome && !isWorkerExpense) return json({error:'owner_only_cash_movement'},403);
+        }
         if(entityType==='invoice_items') {
           const parentId=String(payload.invoice_id??'');
           const {data:parent}=await supabase.from('sync_events').select('payload').eq('store_id',device.store_id).eq('device_id',device.id).eq('entity_type','invoices').eq('entity_id',parentId).order('server_seq',{ascending:false}).limit(1).maybeSingle();
