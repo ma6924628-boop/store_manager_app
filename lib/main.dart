@@ -716,8 +716,7 @@ class SyncCoordinator with WidgetsBindingObserver {
       lastError = message;
       if (message.contains('device_unauthorized') || message.contains('401')) {
         // A revoked device must leave the store and return to the account gate.
-        await _syncVault.delete(key:'device_token');
-        await _syncVault.delete(key:'device_id');
+        // Keep the device credential so a manager can later restore this device.
         await _syncVault.delete(key:'store_id');
         await _syncVault.delete(key:'store_role');
         accountGateRevision.value++;
