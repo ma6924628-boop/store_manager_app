@@ -56,6 +56,9 @@ Deno.serve(async req => {
       const {error}=await supabase.from('store_join_codes').insert({store_id:device.store_id,code_hash:await sha(code),max_uses:maxUses,expires_at:expiresAt}); if(error) throw error;
       return json({join_code:code,expires_at:expiresAt,max_uses:maxUses});
     }
+    if(action==='device_status') {
+      return json({store_id:device.store_id,device_id:device.id,role:device.role});
+    }
     if(action==='list_devices') {
       if(device.role!=='owner') return json({error:'owner_only'},403);
       const {data,error}=await supabase.from('store_devices').select('id,device_name,role,created_at,last_seen_at,revoked_at').eq('store_id',device.store_id).order('created_at',{ascending:false}); if(error) throw error; return json({devices:data});
