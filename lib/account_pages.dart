@@ -4,6 +4,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 const _vault = FlutterSecureStorage();
+final ValueNotifier<int> accountGateRevision = ValueNotifier<int>(0);
 
 class AccountGate extends StatefulWidget {
   final Widget home;
@@ -14,7 +15,9 @@ class AccountGate extends StatefulWidget {
 class _AccountGateState extends State<AccountGate> {
   bool loading = true;
   bool joined = false;
-  @override void initState() { super.initState(); check(); }
+  @override void initState() { super.initState(); accountGateRevision.addListener(_onAccessChanged); check(); }
+  void _onAccessChanged() { check(); }
+  @override void dispose() { accountGateRevision.removeListener(_onAccessChanged); super.dispose(); }
   Future<void> check() async {
     final token = await _vault.read(key: 'device_token');
     final store = await _vault.read(key: 'store_id');
@@ -180,15 +183,15 @@ class _ManagerPageState extends State<ManagerPage> {
     catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}
     finally{if(mounted)setState(()=>busy=false);}
   }
-  Future<void> revoke(String id) async {
+  Future<void> setDeviceBlocked(String id, bool blocked) async {
     if (busy) return;
     setState(()=>busy=true);
     try {
-      await call({'action':'revoke_device','device_id':id});
+      await call({'action':blocked?'revoke_device':'restore_device','device_id':id});
       await load();
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تم حظر الجهاز ومنعه من المزامنة')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(blocked?'تم حظر الجهاز':'تم رفع الحظر عن الجهاز')));
     } catch(e) {
-      if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر حظر الجهاز: $e')));
+      if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(blocked?'تعذر حظر الجهاز: $e':'تعذر رفع الحظر: $e')));
     } finally {
       if(mounted) setState(()=>busy=false);
     }
@@ -202,6 +205,6 @@ class _ManagerPageState extends State<ManagerPage> {
     if(code!=null) Card(child:Padding(padding:const EdgeInsets.all(14),child:Column(children:[const Text('كود الانضمام'),SelectableText(code!,style:const TextStyle(fontSize:24,fontWeight:FontWeight.bold)),TextButton.icon(onPressed:()=>Clipboard.setData(ClipboardData(text:'رقم المحل: '+(storeId??'')+'\\nالكود: '+(code??''))),icon:const Icon(Icons.copy),label:const Text('نسخ بيانات الانضمام'))]))),
     const Divider(),const Text('الأجهزة المرتبطة',style:TextStyle(fontWeight:FontWeight.bold)),
     if(deviceLoadError!=null) ListTile(title:const Text('تعذر تحميل الأجهزة'),subtitle:Text(deviceLoadError!),trailing:IconButton(onPressed:load,icon:const Icon(Icons.refresh))),
-    ...devices.map((item){final d=Map<String,dynamic>.from(item as Map);final revoked=d['revoked_at']!=null;return ListTile(title:Text(d['device_name']?.toString()??'جهاز'),subtitle:Text(revoked?'محظور':(d['role']=='owner'?'مدير':'عامل')),trailing:d['role']=='owner'?null:(revoked?const Icon(Icons.check_circle,color:Colors.green):IconButton(onPressed:busy?null:()=>revoke(d['id'].toString()),icon:const Icon(Icons.block,color:Colors.red))));})
+    ...devices.map((item){final d=Map<String,dynamic>.from(item as Map);final revoked=d['revoked_at']!=null;return ListTile(title:Text(d['device_name']?.toString()??'جهاز'),subtitle:Text(revoked?'محظور':(d['role']=='owner'?'مدير':'عامل')),trailing:d['role']=='owner'?null:IconButton(onPressed:busy?null:()=>setDeviceBlocked(d['id'].toString(),!revoked),tooltip:revoked?'رفع الحظر':'حظر الجهاز',icon:Icon(revoked?Icons.lock_open:Icons.block,color:revoked?Colors.green:Colors.red)));})
   ]));
 }
