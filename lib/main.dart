@@ -116,9 +116,9 @@ class StoreDb {
       }
       String jsonObject(List<String> names, String row, {bool previousQty = false}) {
         final pairs = <String>[];
-        for (final name in names) { pairs.add("'\\"$name\\":'||\${jsonValue(name,row)}"); }
+        for (final name in names) { pairs.add("'\\"$name\\":'||${jsonValue(name,row)}"); }
         if (previousQty) pairs.add("'\\"previous_qty\\":'||COALESCE(CAST(OLD.qty AS TEXT),'null')");
-        return "('{' || \${pairs.join(" || ',' || ")} || '}')";
+        return "('{' || ${pairs.join(" || ',' || ")} || '}')";
       }
       final newJson = jsonObject(columns, 'NEW');
       final updateJson = jsonObject(columns, 'NEW', previousQty: table == 'products');
